@@ -19,6 +19,8 @@ import "android.content.ClipboardManager"
 import "android.content.ClipData"
 import "android.net.Uri"
 import "android.media.MediaPlayer"
+import "android.media.MediaExtractor"
+import "android.media.MediaCodec"
 import "android.util.Base64"
 import "android.os.*"
 import "android.graphics.Typeface"
@@ -245,6 +247,11 @@ M.USER_GUIDE_TEXT = table.concat({
     "- Progress updates in 5% steps (5%, 10%, 15%... 100%) and shows how many parts are completed and remaining.",
     "- If you tap EXIT while audio is generating, the job continues safely in the background. Re-open the extension anytime to check progress.",
     "- If a network or server error occurs mid-way, all completed parts are saved automatically. Tap RESUME AUDIO to continue from the exact unfinished part.",
+    "",
+    "BACKGROUND MUSIC:",
+    "- Pick Off, a built-in track, or Choose your own music. Pick the volume, then tap SAVE MUSIC. It stays until you change it.",
+    "- In the folder list, tap a folder to open it and tap a music file to hear it, then tap USE THIS FILE.",
+    "- To change music on audio already made: save the new music, then tap MERGE SAVED. No API use. This works until you download or clear.",
     "",
     "6. PLAY, SHARE, DOWNLOAD & REPORT ISSUE:",
     "- Tap PLAY / PAUSE to listen with full duration display.",
@@ -1025,7 +1032,457 @@ function M.mergePcmFilesToWav(partFilesList, pauseMs, filePrefix)
     return true, totalDurationSec
 end
 
+-- Background Music (mixed on the phone, no extra API use)
+
+M.MUSIC_LIST = { "Off", "Soft Pad (calm)", "Gentle Bells", "Deep Tension", "Choose your own music" }
+M.MUSIC_OWN = M.MUSIC_LIST[5]
+M.VOLUME_LIST = { "Low", "Medium", "High" }
+-- Average loudness the music is set to under the voice (16-bit scale)
+M.VOLUME_RMS = { Low = 300, Medium = 650, High = 1200 }
+M.MUSIC_RATE = 24000
+M.MUSIC_MAX_SECONDS = 180
+
+function M.musicDir()
+    local d = M.baseStorageDir.getPath() .. "/music"
+    local f = File(d)
+    if not f.exists() then f.mkdirs() end
+    return d
+end
+
+function M.loadMusic()
+    local name = M.prefs.getString("music_name", "Off")
+    local known = false
+    for _, v in ipairs(M.MUSIC_LIST) do if v == name then known = true end end
+    local vol = M.prefs.getString("music_volume", "Low")
+    if not M.VOLUME_RMS[vol] then vol = "Low" end
+    M.music = { name = known and name or "Off", path = M.prefs.getString("music_path", ""), volume = vol }
+end
+
+function M.saveMusic(name, path, volume)
+    local ed = M.prefs.edit()
+    ed.putString("music_name", name)
+    ed.putString("music_path", path or "")
+    ed.putString("music_volume", volume)
+    ed.commit()
+    M.music = { name = name, path = path or "", volume = volume }
+end
+
+function M.describeMusic(name, path, volume)
+    if name == "Off" then return "Off" end
+    local label = name
+    if name == M.MUSIC_OWN then label = tostring(path):match("([^/]+)$") or "no file chosen" end
+    return label .. ", volume " .. volume
+end
+
+function M.isAudioName(name)
+    local ext = tostring(name):lower():match("%.([%w]+)$")
+    local ok = { mp3 = true, m4a = true, aac = true, wav = true, ogg = true, opus = true, flac = true, amr = true }
+    return ext ~= nil and ok[ext] == true
+end
+
+-- Runs step() again and again without freezing the screen. step returns true when finished.
+function M.runSteps(step, done)
+    local function tick()
+        local ok, finished = pcall(step)
+        if not ok then done(false, tostring(finished)) return end
+        if finished then done(true) else M.delay(3, tick) end
+    end
+    M.delay(3, tick)
+end
+
+-- Built-in tracks are generated here: original tones, nothing downloaded, no license needed
+function M.makeBuiltInTrack(name, done)
+    local rate, secs = M.MUSIC_RATE, 12
+    local total = rate * secs
+    local path = M.musicDir() .. "/builtin_" .. name:gsub("%W+", "_") .. ".pcm"
+    if File(path).exists() and File(path).length() >= total * 2 then done(path) return end
+
+    local function loopHz(f) return math.floor(f * secs + 0.5) / secs end
+    local tau, sin, exp, min = 2 * math.pi, math.sin, math.exp, math.min
+    local chords = {
+        { loopHz(261.63), loopHz(329.63), loopHz(392.00) },
+        { loopHz(220.00), loopHz(261.63), loopHz(329.63) },
+        { loopHz(174.61), loopHz(220.00), loopHz(261.63) },
+        { loopHz(196.00), loopHz(246.94), loopHz(293.66) }
+    }
+    local bells = { 523.25, 659.25, 783.99, 880.00, 783.99, 659.25, 587.33, 659.25 }
+
+    local function sample(i)
+        local t = i / rate
+        if name == M.MUSIC_LIST[2] then
+            local c = chords[math.floor(t / 3) % 4 + 1]
+            local p = t % 3
+            local env = min(1, p / 0.8, (3 - p) / 0.8)
+            return env * 2600 * (sin(tau * c[1] * t) + sin(tau * c[2] * t) + sin(tau * c[3] * t))
+        elseif name == M.MUSIC_LIST[3] then
+            local n = math.floor(t / 0.75)
+            local p = t - n * 0.75
+            local f = bells[n % 8 + 1]
+            local env = min(1, p / 0.01, (0.75 - p) / 0.05) * exp(-4 * p)
+            return env * 7000 * (sin(tau * f * p) + 0.3 * sin(tau * 2 * f * p))
+        else
+            local swell = 0.6 + 0.4 * sin(tau * (3 / secs) * t)
+            return swell * 3000 * (sin(tau * loopHz(55) * t) + 0.7 * sin(tau * loopHz(82.41) * t) + 0.5 * sin(tau * loopHz(116.54) * t))
+        end
+    end
+
+    local out = assert(io.open(path, "wb"))
+    local i = 0
+    M.runSteps(function()
+        local buf = {}
+        for k = 1, 6000 do
+            if i >= total then break end
+            buf[k] = string.pack("<i2", math.floor(sample(i)))
+            i = i + 1
+        end
+        out:write(table.concat(buf))
+        return i >= total
+    end, function(ok, err)
+        out:close()
+        if ok then done(path) else done(nil, err) end
+    end)
+end
+
+-- Own music: Android decodes it, then it is turned into 24 kHz mono (first 3 minutes, looped)
+function M.prepareOwnMusic(inPath, done)
+    local src = File(inPath)
+    if not src.exists() then done(nil, "Music file not found") return end
+    local tag = M.hashText(inPath .. "|" .. tostring(src.length()))
+    local outPath = M.musicDir() .. "/own_" .. tag .. ".pcm"
+    local rawPath = M.musicDir() .. "/own_decode.tmp"
+    if File(outPath).exists() and File(outPath).length() > 100 then done(outPath) return end
+
+    local extractor, codec, fos, rate, chans
+    local function closeDecoder()
+        pcall(function() fos.close() end)
+        pcall(function() codec.stop() codec.release() end)
+        pcall(function() extractor.release() end)
+    end
+
+    local ok, err = pcall(function()
+        extractor = MediaExtractor()
+        extractor.setDataSource(inPath)
+        local format
+        for i = 0, extractor.getTrackCount() - 1 do
+            local f = extractor.getTrackFormat(i)
+            local mime = tostring(f.getString("mime"))
+            if mime:find("^audio/") then
+                format = f
+                extractor.selectTrack(i)
+                break
+            end
+        end
+        if not format then error("No audio in this file") end
+        rate = format.getInteger("sample-rate")
+        chans = format.getInteger("channel-count")
+        codec = MediaCodec.createDecoderByType(format.getString("mime"))
+        codec.configure(format, nil, nil, 0)
+        codec.start()
+        fos = FileOutputStream(rawPath)
+    end)
+    if not ok then closeDecoder() done(nil, tostring(err)) return end
+
+    local info = MediaCodec.BufferInfo()
+    local inputDone, idle, written = false, 0, 0
+
+    local function convert()
+        local raw = assert(io.open(rawPath, "rb"))
+        local out = assert(io.open(outPath .. ".part", "wb"))
+        local frame = chans * 2
+        local ratio = rate / M.MUSIC_RATE
+        local srcPos, outCount = 0, 0
+        local carry, carryStart = "", 0
+        M.runSteps(function()
+            local buf = {}
+            for k = 1, 4000 do
+                if outCount >= M.MUSIC_RATE * M.MUSIC_MAX_SECONDS then out:write(table.concat(buf)) return true end
+                local index = math.floor(srcPos)
+                local off = (index - carryStart) * frame
+                while off + frame > #carry do
+                    local more = raw:read(65536)
+                    if not more then out:write(table.concat(buf)) return true end
+                    local drop = math.min(off, #carry) // frame * frame
+                    carry = carry:sub(drop + 1) .. more
+                    carryStart = carryStart + drop // frame
+                    off = (index - carryStart) * frame
+                end
+                local v = string.unpack("<i2", carry, off + 1)
+                if chans >= 2 then v = (v + string.unpack("<i2", carry, off + 3)) // 2 end
+                buf[k] = string.pack("<i2", v)
+                srcPos = srcPos + ratio
+                outCount = outCount + 1
+            end
+            out:write(table.concat(buf))
+            return false
+        end, function(okConv, convErr)
+            raw:close()
+            out:close()
+            File(rawPath).delete()
+            if okConv and outCount > 0 then
+                File(outPath .. ".part").renameTo(File(outPath))
+                done(outPath)
+            else
+                done(nil, convErr or "Music file is empty")
+            end
+        end)
+    end
+
+    M.runSteps(function()
+        for step = 1, 12 do
+            if not inputDone then
+                local inIdx = codec.dequeueInputBuffer(1000)
+                if inIdx >= 0 then
+                    local size = extractor.readSampleData(codec.getInputBuffer(inIdx), 0)
+                    if size < 0 then
+                        codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    else
+                        codec.queueInputBuffer(inIdx, 0, size, extractor.getSampleTime(), 0)
+                        extractor.advance()
+                    end
+                end
+            end
+            local outIdx = codec.dequeueOutputBuffer(info, 1000)
+            if outIdx >= 0 then
+                idle = 0
+                if info.size > 0 then
+                    if written == 0 then
+                        pcall(function()
+                            local f = codec.getOutputFormat()
+                            rate = f.getInteger("sample-rate")
+                            chans = f.getInteger("channel-count")
+                        end)
+                    end
+                    local ob = codec.getOutputBuffer(outIdx)
+                    ob.position(info.offset)
+                    ob.limit(info.offset + info.size)
+                    local bytes = byte[info.size]
+                    ob.get(bytes)
+                    fos.write(bytes)
+                    written = written + info.size
+                end
+                codec.releaseOutputBuffer(outIdx, false)
+                if (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) ~= 0 then return true end
+                if written >= rate * chans * 2 * M.MUSIC_MAX_SECONDS then return true end
+            else
+                idle = idle + 1
+                if inputDone and idle > 60 then return true end
+            end
+        end
+        return false
+    end, function(okDec, decErr)
+        closeDecoder()
+        if not okDec or written == 0 then
+            done(nil, decErr or "Could not decode this music file")
+            return
+        end
+        local okC, errC = pcall(convert)
+        if not okC then done(nil, tostring(errC)) end
+    end)
+end
+
+-- Lay the looped music under the finished voice WAV, with a short fade in and out
+function M.mixMusicUnder(voicePath, musicPath, volume, done)
+    local mf = assert(io.open(musicPath, "rb"))
+    local music = mf:read("*a")
+    mf:close()
+    local count = #music // 2
+    if count < 1 then done(nil, "Music is empty") return end
+
+    local sum, n = 0, 0
+    for i = 0, count - 1, 7 do
+        local v = string.unpack("<i2", music, i * 2 + 1)
+        sum = sum + v * v
+        n = n + 1
+    end
+    local rms = math.sqrt(sum / n)
+    if rms < 1 then done(nil, "Music is silent") return end
+    local gain = M.VOLUME_RMS[volume] / rms
+
+    local voice = assert(io.open(voicePath, "rb"))
+    local header = voice:read(44)
+    local dataLen = string.unpack("<I4", header, 41)
+    local outPath = M.baseStorageDir.getPath() .. "/gemini_music_" .. os.time() .. ".wav"
+    local out = assert(io.open(outPath, "wb"))
+    out:write(header)
+    local total = dataLen // 2
+    local pos, mpos = 0, 0
+    local fadeIn, fadeOut = M.MUSIC_RATE // 2, M.MUSIC_RATE * 3 // 2
+
+    M.runSteps(function()
+        local want = math.min(6000, total - pos)
+        local chunk = voice:read(want * 2)
+        if not chunk or #chunk < 2 then return true end
+        local buf = {}
+        for k = 1, #chunk // 2 do
+            local v = string.unpack("<i2", chunk, k * 2 - 1)
+            local m = string.unpack("<i2", music, mpos * 2 + 1)
+            local env = 1
+            if pos < fadeIn then env = pos / fadeIn
+            elseif total - pos < fadeOut then env = (total - pos) / fadeOut end
+            local x = math.floor(v + m * gain * env)
+            if x > 32767 then x = 32767 elseif x < -32768 then x = -32768 end
+            buf[k] = string.pack("<i2", x)
+            pos = pos + 1
+            mpos = mpos + 1
+            if mpos >= count then mpos = 0 end
+        end
+        out:write(table.concat(buf))
+        M.updateProgress(95, "Adding background music " .. tostring(math.floor(pos * 100 / total)) .. "%", false)
+        return pos >= total
+    end, function(ok, err)
+        voice:close()
+        out:close()
+        if ok then done(outPath) else File(outPath).delete() done(nil, err) end
+    end)
+end
+
+-- Adds the saved music to S.generatedAudioPath. If anything fails, the voice-only audio stays.
+function M.applyMusic(done)
+    local m = M.music
+    if not m or m.name == "Off" then done() return end
+    local voicePath = S.generatedAudioPath
+
+    local function fail(err)
+        M.logIssue("Music", tostring(err))
+        M.speakOnly("Music could not be added. The audio is ready without music.")
+        done()
+    end
+
+    local function mix(musicPath, err)
+        if not musicPath then fail(err) return end
+        local ok, e = pcall(M.mixMusicUnder, voicePath, musicPath, m.volume, function(outPath, mixErr)
+            if not outPath then fail(mixErr) return end
+            pcall(function() File(voicePath).delete() end)
+            S.generatedAudioPath = outPath
+            done()
+        end)
+        if not ok then fail(e) end
+    end
+
+    M.updateProgress(95, "Adding background music...", true)
+    local ok, e
+    if m.name == M.MUSIC_OWN then
+        ok, e = pcall(M.prepareOwnMusic, m.path, mix)
+    else
+        ok, e = pcall(M.makeBuiltInTrack, m.name, mix)
+    end
+    if not ok then fail(e) end
+end
+
+-- Folder browser: tap a folder to open it, tap a music file to hear it, then Use This File
+function M.showMusicBrowser(onDone)
+    local root = tostring(Environment.getExternalStorageDirectory().getPath())
+    local dir = M.prefs.getString("music_folder", root)
+    if not File(dir).exists() then dir = root end
+    local views = {}
+    local entries, chosen, player = {}, nil, nil
+
+    local layout = {
+        LinearLayout,
+        orientation = "vertical",
+        padding = "14dp",
+        layout_width = "fill",
+        layout_height = "wrap",
+        { TextView, id = "pathText", text = "", textSize = 13, textColor = "#1565C0", paddingBottom = "6dp" },
+        { ListView, id = "fileList", layout_width = "fill", layout_height = "300dp" },
+        { Button, id = "useBtn", text = "USE THIS FILE", layout_width = "fill", layout_height = "wrap" },
+        { Button, id = "stopBtn", text = "STOP PREVIEW", layout_width = "fill", layout_height = "wrap" },
+        { Button, id = "closeBtn", text = "GO BACK", layout_width = "fill", layout_height = "wrap" }
+    }
+
+    local dlg = LuaDialog(context)
+    dlg.setTitle("Choose your own music")
+    dlg.setView(loadlayout(layout, views))
+    dlg.setCancelable(false)
+
+    local function stopPreview()
+        if player then
+            pcall(function() player.stop() end)
+            pcall(function() player.release() end)
+            player = nil
+        end
+    end
+
+    local function show(path)
+        dir = path
+        local folders, files = {}, {}
+        local list = File(dir).listFiles()
+        if list then
+            for i = 0, #list - 1 do
+                local f = list[i]
+                local name = tostring(f.getName())
+                if name:sub(1, 1) ~= "." then
+                    if f.isDirectory() then table.insert(folders, { kind = "folder", name = name })
+                    elseif M.isAudioName(name) then table.insert(files, { kind = "file", name = name }) end
+                end
+            end
+        end
+        local function byName(a, b) return a.name:lower() < b.name:lower() end
+        table.sort(folders, byName)
+        table.sort(files, byName)
+
+        entries = {}
+        local labels = {}
+        if dir ~= root then
+            table.insert(entries, { kind = "back" })
+            table.insert(labels, "Back to previous folder")
+        end
+        for _, e in ipairs(folders) do table.insert(entries, e) table.insert(labels, "Folder: " .. e.name) end
+        for _, e in ipairs(files) do table.insert(entries, e) table.insert(labels, e.name) end
+        if #labels == 0 then labels = { "No folders or music here" } end
+
+        views.pathText.setText(dir)
+        views.fileList.setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, labels))
+    end
+
+    views.fileList.onItemClickListener = {
+        onItemClick = function(parent, view, position, id)
+            local e = entries[position + 1]
+            if not e then return end
+            stopPreview()
+            if e.kind == "back" then
+                show(dir:match("^(.*)/[^/]+$") or root)
+            elseif e.kind == "folder" then
+                show(dir .. "/" .. e.name)
+            else
+                chosen = dir .. "/" .. e.name
+                local ok = pcall(function()
+                    player = MediaPlayer()
+                    player.setDataSource(chosen)
+                    player.prepare()
+                    player.start()
+                end)
+                if not ok then M.speakOnly("This file cannot be played.") end
+            end
+        end
+    }
+
+    local function close(path)
+        stopPreview()
+        dlg.dismiss()
+        onDone(path)
+    end
+
+    views.useBtn.onClick = M.safe("useMusic", function()
+        if not chosen then M.speakOnly("Tap a music file first.") return end
+        local ed = M.prefs.edit()
+        ed.putString("music_folder", chosen:match("^(.*)/[^/]+$") or root)
+        ed.commit()
+        close(chosen)
+    end)
+    views.stopBtn.onClick = M.safe("stopPreview", stopPreview)
+    views.closeBtn.onClick = M.safe("closeBrowser", function() close(nil) end)
+
+    show(dir)
+    dlg.show()
+end
+
 function M.onAudioReadyUI(totalDurationSec, labelPrefix)
+    M.applyMusic(function() M.showAudioReady(totalDurationSec, labelPrefix) end)
+end
+
+function M.showAudioReady(totalDurationSec, labelPrefix)
     local shortDur, spokenDur = M.formatDurationText(totalDurationSec)
     S.currentDurationStr = shortDur
     S.isGenerating = false
@@ -2560,6 +3017,15 @@ function M.showMain()
                     }
                 },
 
+                -- BACKGROUND MUSIC
+                { TextView, text = "Background Music:", textSize = 13, textColor = "#333333", paddingBottom = "4dp" },
+                { TextView, id = "musicStatus", text = "", textSize = 13, textColor = "#1B5E20", paddingBottom = "4dp" },
+                { Spinner, id = "musicSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "6dp" },
+                { Button, id = "browseMusicBtn", text = "BROWSE MUSIC", layout_width = "fill", layout_height = "wrap", visibility = View.GONE },
+                { TextView, text = "Music Volume:", textSize = 13, textColor = "#333333", paddingBottom = "4dp" },
+                { Spinner, id = "volumeSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "6dp" },
+                { Button, id = "saveMusicBtn", text = "SAVE MUSIC", layout_width = "fill", layout_height = "wrap", layout_marginBottom = "10dp" },
+
                 -- SHARED OPTIONS (20 Languages + Duration + Custom Minutes)
                 {
                     TextView,
@@ -3041,6 +3507,66 @@ function M.showMain()
 
     applyModeVisibility()
     applyCustomMinVisibility()
+
+    -- Background music: the choice takes effect only when SAVE MUSIC is tapped
+    M.loadMusic()
+    local pending = { name = M.music.name, path = M.music.path, volume = M.music.volume }
+
+    local function refreshMusic()
+        local line = "Music in use: " .. M.describeMusic(M.music.name, M.music.path, M.music.volume)
+        if pending.name ~= M.music.name or pending.volume ~= M.music.volume
+            or (pending.name == M.MUSIC_OWN and pending.path ~= M.music.path) then
+            line = line .. ". Not saved yet: " .. M.describeMusic(pending.name, pending.path, pending.volume)
+        end
+        views.musicStatus.setText(line)
+        views.browseMusicBtn.setVisibility(pending.name == M.MUSIC_OWN and View.VISIBLE or View.GONE)
+    end
+
+    local function selectMusic(name)
+        for i, v in ipairs(M.MUSIC_LIST) do
+            if v == name then views.musicSpin.setSelection(i - 1) break end
+        end
+    end
+
+    local browserOpen = false
+    local function browse()
+        if browserOpen then return end
+        browserOpen = true
+        M.showMusicBrowser(function(path)
+            browserOpen = false
+            if path then
+                pending.name, pending.path = M.MUSIC_OWN, path
+                M.speakOnly("Music chosen. Tap Save Music to keep it.")
+            elseif pending.path == "" then
+                pending.name = M.music.name
+                selectMusic(pending.name)
+            end
+            refreshMusic()
+        end)
+    end
+
+    bindSpinner(views.musicSpin, M.MUSIC_LIST, nil, pending.name, function(v)
+        local changed = v ~= pending.name
+        pending.name = v
+        if changed and v == M.MUSIC_OWN and pending.path == "" then M.safe("browseMusic", browse)() end
+        refreshMusic()
+    end)
+    bindSpinner(views.volumeSpin, M.VOLUME_LIST, nil, pending.volume, function(v)
+        pending.volume = v
+        refreshMusic()
+    end)
+    views.browseMusicBtn.onClick = M.safe("browseMusic", browse)
+    views.saveMusicBtn.onClick = M.safe("saveMusic", function()
+        if S.isGenerating then M.speakOnly("Please wait for the current task to finish.") return end
+        if pending.name == M.MUSIC_OWN and pending.path == "" then
+            M.speakOnly("Choose a music file first.")
+            return
+        end
+        M.saveMusic(pending.name, pending.path, pending.volume)
+        refreshMusic()
+        M.speakOnly("Music saved: " .. M.describeMusic(pending.name, pending.path, pending.volume))
+    end)
+    refreshMusic()
 
     views.playBtnID.onClick = M.safe("play", function()
         M.togglePlayPause(views.playBtnID)

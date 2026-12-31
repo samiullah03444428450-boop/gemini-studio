@@ -1,2 +1,2 @@
-1.4
-New: Custom prompt in the style list, paste several API keys, creator links removed.
+1.5
+New: background music (built-in or your own), with volume and Save Music.
