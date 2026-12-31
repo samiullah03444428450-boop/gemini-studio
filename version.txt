@@ -1,2 +1,2 @@
-1.3
-New: custom style line box, you can paste your own style.
+1.4
+New: Custom prompt in the style list, paste several API keys, creator links removed.

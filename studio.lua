@@ -1,5 +1,5 @@
 -- Extension Name : Gemini Audio & Broadcast Studio
--- Created By     : Mohammed Usman (WhatsApp: 03261421100)
+-- Created By     : Mohammed Usman
 -- Platform       : Jieshuo Screen Reader (Lua 5.3+)
 -- Modes          : 1) Single Speaker (TTS & Story)
 -- 2) 2-Host Broadcast (Male + Female)
@@ -57,7 +57,6 @@ local S = _G.GEMINI_ABS_STATE
 local M = {}
 
 M.APP_TITLE = "Gemini Audio & Broadcast Studio"
-M.CREATOR_NAME = "Mohammed Usman"
 M.MAX_CHAR_LIMIT = 25000
 M.TARGET_CHARS_PER_PART = 2900
 M.PAUSE_DURATION_MS = 420
@@ -163,8 +162,10 @@ M.SINGLE_STYLE_LIST = {
     "Sarcastic / Irony (Tanzana)",
     "Motivational / Inspiring",
     "News / Professional",
-    "Documentary / Informative"
+    "Documentary / Informative",
+    "Custom prompt"
 }
+M.CUSTOM_STYLE_NAME = "Custom prompt"
 
 M.SINGLE_STYLE_TEXT = {
     ["Default / Normal"] = "calm, steady, natural studio narrator with uniform medium pace and neutral tone",
@@ -222,10 +223,10 @@ M.USER_GUIDE_TEXT = table.concat({
     "",
     "Welcome to Gemini Audio & Broadcast Studio, an all-in-one AI audio production extension for Jieshuo Screen Reader. You can generate studio-quality single-narrator voiceovers or realistic two-host (Male + Female) podcasts and broadcasts in 20 languages.",
     "",
-    "1. FIRST-TIME SETUP (API KEY):",
-    "- Open SETTING at the bottom of the main screen and tap SET API KEY.",
-    "- Paste your Google Gemini API Key, tap TEST API KEY to verify it is active, and tap SAVE API KEY.",
-    "- One single API Key powers both Single Speaker and 2-Host Broadcast modes.",
+    "1. FIRST-TIME SETUP (API KEYS):",
+    "- Open SETTING at the bottom of the main screen and tap SET API KEYS.",
+    "- Paste one or more Gemini API Keys, one per line, tap TEST API KEYS, then SAVE API KEYS.",
+    "- When a key reaches its limit, the next key is used automatically. Keys from the same Google project share one limit.",
     "",
     "2. CHOOSING YOUR MODE:",
     "- Use the Select Mode dropdown at the top of the main screen:",
@@ -247,7 +248,7 @@ M.USER_GUIDE_TEXT = table.concat({
     "",
     "6. PLAY, SHARE, DOWNLOAD & REPORT ISSUE:",
     "- Tap PLAY / PAUSE to listen with full duration display.",
-    "- Tap SHARE to send your generated audio directly to WhatsApp, Telegram, or any app via Android's share menu.",
+    "- Tap SHARE to send your generated audio to any app via Android's share menu.",
     "- Tap DOWNLOAD to save the WAV file to your Downloads folder. Downloading automatically clears the text box and any old error logs.",
     "- If you ever encounter a technical issue, open SETTING -> REPORT ISSUE to copy the error log."
 }, "\n")
@@ -274,6 +275,7 @@ M.cfg = {
     customStyle = "",
     model = M.DEFAULT_MODEL,
     apiKey = "",
+    apiKeys = "",
     userText = ""
 }
 M.isUiInitializing = true
@@ -322,6 +324,47 @@ function M.sanitizeKey(s)
     return t
 end
 
+-- Several keys may be pasted at once: split on new lines, spaces, commas
+function M.parseKeys(s)
+    local keys, seen = {}, {}
+    for raw in tostring(s or ""):gmatch("[^%s,;]+") do
+        local k = M.sanitizeKey(raw)
+        if k ~= "" and not seen[k] then
+            seen[k] = true
+            table.insert(keys, k)
+        end
+    end
+    return keys
+end
+
+function M.keyCount()
+    return #M.parseKeys(M.cfg.apiKeys)
+end
+
+-- The key in use; stays on the same one until it fails
+function M.currentKey()
+    local keys = M.parseKeys(M.cfg.apiKeys)
+    if #keys == 0 then return M.cfg.apiKey end
+    S.keyIndex = ((S.keyIndex or 1) - 1) % #keys + 1
+    return keys[S.keyIndex]
+end
+
+function M.nextKey()
+    local n = math.max(1, M.keyCount())
+    S.keyIndex = (S.keyIndex or 1) % n + 1
+    M.updateProgress(S.percent, "Switching to key " .. tostring(S.keyIndex) .. " of " .. tostring(n), true)
+end
+
+-- Quota reached or key rejected: another key may work
+function M.isKeyError(code, content)
+    if code == 429 or code == 401 or code == 403 then return true end
+    if code == 400 then
+        local msg = tostring(M.extractApiError(content) or ""):lower()
+        return msg:find("api key", 1, true) ~= nil
+    end
+    return false
+end
+
 function M.utf8CharCount(s)
     if not s or s == "" then return 0 end
     local count = 0
@@ -340,8 +383,9 @@ function M.hashText(s)
     return tostring(h)
 end
 
--- The pasted style line as one clean line ("" means use the dropdown style)
+-- The custom prompt as one clean line ("" means use the dropdown style)
 function M.getCustomStyle()
+    if M.cfg.singleStyle ~= M.CUSTOM_STYLE_NAME then return "" end
     return M.trim((tostring(M.cfg.customStyle or ""):gsub("[\r\n]+", " ")))
 end
 
@@ -452,6 +496,7 @@ function M.saveSettings()
     ed.putString("custom_style", M.cfg.customStyle)
     ed.putString("model", M.cfg.model)
     ed.putString("apikey", M.cfg.apiKey)
+    ed.putString("apikeys", M.cfg.apiKeys)
     ed.commit()
 end
 
@@ -472,8 +517,22 @@ function M.loadSettings()
     M.cfg.duration = M.prefs.getString("duration", "1 Minute")
     M.cfg.customMinutes = M.prefs.getString("custom_minutes", "3")
     M.cfg.customStyle = M.prefs.getString("custom_style", "")
+    local hasCustom = M.trim(M.cfg.customStyle) ~= ""
+    if M.prefs.getString("custom_ui", "") ~= "14" then
+        if hasCustom then M.cfg.singleStyle = M.CUSTOM_STYLE_NAME end
+        local ed = M.prefs.edit()
+        ed.putString("custom_ui", "14")
+        ed.putString("single_style", M.cfg.singleStyle)
+        ed.commit()
+    end
+    if M.cfg.singleStyle == M.CUSTOM_STYLE_NAME and not hasCustom then
+        M.cfg.singleStyle = "Default / Normal"
+    end
     M.cfg.model = M.prefs.getString("model", M.DEFAULT_MODEL)
-    M.cfg.apiKey = M.sanitizeKey(M.prefs.getString("apikey", ""))
+    local keys = M.parseKeys(M.prefs.getString("apikeys", ""))
+    if #keys == 0 then keys = M.parseKeys(M.prefs.getString("apikey", "")) end
+    M.cfg.apiKeys = table.concat(keys, "\n")
+    M.cfg.apiKey = keys[1] or ""
     M.cfg.userText = M.prefs.getString("draft_text", "")
 
     local validM = false
@@ -536,10 +595,16 @@ function M.httpGet(url, cb)
     return false, tostring(r1) .. " | " .. tostring(r2)
 end
 
-function M.discoverWorkingScriptModels(apikey, callback)
-    local url = "https://generativelanguage.googleapis.com/v1beta/models?key=" .. apikey
+function M.discoverWorkingScriptModels(callback, keyTries)
+    keyTries = keyTries or 1
+    local url = "https://generativelanguage.googleapis.com/v1beta/models?key=" .. M.currentKey()
     local okGet, errGet = M.httpGet(url, function(code, content)
         if code ~= 200 then
+            if M.isKeyError(code, content) and keyTries < M.keyCount() then
+                M.nextKey()
+                M.discoverWorkingScriptModels(callback, keyTries + 1)
+                return
+            end
             local msg = "Models list error (" .. tostring(code) .. "): " .. tostring(M.extractApiError(content) or "")
             M.logIssue("ListModels", msg)
             callback(nil, msg)
@@ -1152,7 +1217,6 @@ function M.startCreateScriptJob(inputText)
     local mins = M.getEffectiveMinutes()
     local targetWords = mins * 145
     local targetTurns = math.max(8, mins * 7)
-    local apikey = M.cfg.apiKey
 
     local headers = HashMap()
     headers.put("Content-Type", "application/json")
@@ -1166,7 +1230,7 @@ function M.startCreateScriptJob(inputText)
 
     M.updateProgress(10, "Finding active script model...", true)
 
-    M.discoverWorkingScriptModels(apikey, function(models, discErr)
+    M.discoverWorkingScriptModels(function(models, discErr)
         if discErr or not models or #models == 0 then
             failScript(discErr or "No active script model found.")
             return
@@ -1178,7 +1242,7 @@ function M.startCreateScriptJob(inputText)
                 "Write a complete, engaging single-narrator script or story based on the user's input.",
                 "If the user provided an existing script with instructions to improve it, rewrite and improve it accordingly.",
                 "Language: " .. lang .. ".",
-                "Style / Mood: " .. M.cfg.singleStyle .. ".",
+                "Style / Mood: " .. (M.cfg.singleStyle == M.CUSTOM_STYLE_NAME and "Default / Normal" or M.cfg.singleStyle) .. ".",
                 "Target Length: " .. tostring(mins) .. " minute(s) (approx " .. tostring(targetWords) .. " words).",
                 "STRICT RULES:",
                 "1. Do NOT use markdown stars (*), headings (#), brackets [], or emojis.",
@@ -1203,7 +1267,8 @@ function M.startCreateScriptJob(inputText)
             }, "\n")
         end
 
-        local function tryModel(idx)
+        local function tryModel(idx, keyTries)
+            keyTries = keyTries or 1
             local curM = models[idx]
             if not curM then
                 failScript("All script models failed. Please try again.")
@@ -1211,10 +1276,15 @@ function M.startCreateScriptJob(inputText)
             end
 
             M.updateProgress(35, "Writing " .. tostring(mins) .. " min script (" .. curM .. ")...", false)
-            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curM .. ":generateContent?key=" .. apikey
+            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curM .. ":generateContent?key=" .. M.currentKey()
             local payload = { contents = { { role = "user", parts = { { text = prompt } } } } }
 
             local okS, errS = M.httpPost(url, cjson.encode(payload), headers, function(code, content)
+                if M.isKeyError(code, content) and keyTries < M.keyCount() then
+                    M.nextKey()
+                    M.delay(800, function() tryModel(idx, keyTries + 1) end)
+                    return
+                end
                 if (code == 404 or code == 429 or code == 503 or code == 400 or code == -1) and idx < #models then
                     M.updateProgress(45, "Switching script model (code " .. tostring(code) .. ")...", false)
                     M.delay(800, function() tryModel(idx + 1) end)
@@ -1286,7 +1356,6 @@ function M.startSingleSpeakerAudioJob(inputText)
     local style = M.cfg.singleStyle
     local customStyle = M.getCustomStyle()
     local lang = M.cfg.lang
-    local apikey = M.cfg.apiKey
     local primaryModel = M.cfg.model
 
     local headers = HashMap()
@@ -1344,7 +1413,8 @@ function M.startSingleSpeakerAudioJob(inputText)
 
         local baseStyle = M.SINGLE_STYLE_TEXT[style] or M.SINGLE_STYLE_TEXT["Default / Normal"]
 
-        local function processChunk(partIdx, ttsIdx, modeIdx)
+        local function processChunk(partIdx, ttsIdx, modeIdx, keyTries)
+            keyTries = keyTries or 1
             local curModel = ttsQueue[ttsIdx]
             if not curModel then
                 pauseOnError("Paused at Part " .. tostring(partIdx) .. "/" .. tostring(totalParts) .. ". Tap RESUME AUDIO to continue.")
@@ -1365,7 +1435,7 @@ function M.startSingleSpeakerAudioJob(inputText)
             -- A pasted custom style line is sent exactly as written, on every part
             if customStyle ~= "" then stylePrompt = customStyle end
 
-            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curModel .. ":generateContent?key=" .. apikey
+            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curModel .. ":generateContent?key=" .. M.currentKey()
             local partObj = { text = chunks[partIdx] }
             if modeIdx == 3 then
                 partObj.speechMetadata = { style = stylePrompt }
@@ -1391,8 +1461,13 @@ function M.startSingleSpeakerAudioJob(inputText)
             }
 
             local okP, errP = M.httpPost(url, cjson.encode(payload), headers, function(code, content)
-                if code == 400 and modeIdx < 4 then
-                    M.delay(400, function() processChunk(partIdx, ttsIdx, modeIdx + 1) end)
+                if M.isKeyError(code, content) and keyTries < M.keyCount() then
+                    M.nextKey()
+                    M.delay(800, function() processChunk(partIdx, ttsIdx, modeIdx, keyTries + 1) end)
+                    return
+                end
+                if code == 400 and modeIdx < 4 and not M.isKeyError(code, content) then
+                    M.delay(400, function() processChunk(partIdx, ttsIdx, modeIdx + 1, keyTries) end)
                     return
                 end
                 if (code == 404 or code == 429 or code == 503 or code == -1) and ttsIdx < #ttsQueue then
@@ -1479,7 +1554,6 @@ function M.startBroadcastAudioJob(inputText)
     local femaleVoice = M.cfg.femaleVoice
     local lang = M.cfg.lang
     local mood = M.cfg.bcMood
-    local apikey = M.cfg.apiKey
     local primaryModel = M.cfg.model
 
     local headers = HashMap()
@@ -1540,7 +1614,8 @@ function M.startBroadcastAudioJob(inputText)
         local femaleStyle = "consistent female broadcast host (" .. femaleVoice .. ") speaking in " .. lang
             .. ", mood: " .. mood .. ", strictly locked to the exact same female voice identity, vocal pitch, and steady tempo throughout"
 
-        local function processBcPart(partIdx, ttsIdx, modeIdx)
+        local function processBcPart(partIdx, ttsIdx, modeIdx, keyTries)
+            keyTries = keyTries or 1
             local curModel = ttsQueue[ttsIdx]
             if not curModel then
                 pauseOnError("Paused at Part " .. tostring(partIdx) .. "/" .. tostring(totalParts) .. ". Tap RESUME AUDIO to continue.")
@@ -1552,7 +1627,7 @@ function M.startBroadcastAudioJob(inputText)
             local pct = math.max(5, math.floor((doneBefore / totalParts) * 90))
             M.updateProgress(pct, "Parts: " .. tostring(doneBefore) .. "/" .. tostring(totalParts) .. " done | " .. tostring(remParts) .. " remaining", partIdx == startIdx and modeIdx == 1)
 
-            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curModel .. ":generateContent?key=" .. apikey
+            local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curModel .. ":generateContent?key=" .. M.currentKey()
             local partsArray = {}
             for _, turn in ipairs(turnChunks[partIdx]) do
                 local st = (turn.speaker == "Speaker1") and maleStyle or femaleStyle
@@ -1591,8 +1666,13 @@ function M.startBroadcastAudioJob(inputText)
             }
 
             local okP, errP = M.httpPost(url, cjson.encode(payload), headers, function(code, content)
-                if code == 400 and modeIdx < 4 then
-                    M.delay(400, function() processBcPart(partIdx, ttsIdx, modeIdx + 1) end)
+                if M.isKeyError(code, content) and keyTries < M.keyCount() then
+                    M.nextKey()
+                    M.delay(800, function() processBcPart(partIdx, ttsIdx, modeIdx, keyTries + 1) end)
+                    return
+                end
+                if code == 400 and modeIdx < 4 and not M.isKeyError(code, content) then
+                    M.delay(400, function() processBcPart(partIdx, ttsIdx, modeIdx + 1, keyTries) end)
                     return
                 end
                 if (code == 404 or code == 429 or code == 503 or code == -1) and ttsIdx < #ttsQueue then
@@ -2047,55 +2127,7 @@ function M.showReportIssueDialog()
     repDialog.show()
 end
 
--- Dialogs: About & Support, Description/Guide, API Key, Settings
-
-function M.showAboutDialog()
-    local views = {}
-    local layout = {
-        LinearLayout,
-        orientation = "vertical",
-        padding = "20dp",
-        layout_width = "fill",
-        layout_height = "wrap",
-        {
-            TextView,
-            text = M.APP_TITLE,
-            textSize = 18,
-            textColor = "#2E7D32",
-            gravity = "center",
-            typeface = Typeface.DEFAULT_BOLD,
-            paddingBottom = "10dp"
-        },
-        {
-            TextView,
-            text = "Created By: " .. M.CREATOR_NAME,
-            textSize = 15,
-            textColor = "#222222",
-            paddingBottom = "6dp"
-        },
-        {
-            Button,
-            id = "backBtn",
-            text = "GO BACK",
-            layout_width = "fill",
-            layout_height = "wrap",
-            backgroundColor = "#9E9E9E",
-            textColor = "#FFFFFF",
-            padding = "12dp"
-        }
-    }
-
-    local aboutDialog = LuaDialog(context)
-    aboutDialog.setTitle("About")
-    aboutDialog.setView(loadlayout(layout, views))
-    aboutDialog.setCancelable(true)
-
-    views.backBtn.onClick = function()
-        aboutDialog.dismiss()
-    end
-
-    aboutDialog.show()
-end
+-- Dialogs: Description/Guide, API Keys, Settings
 
 function M.showGuideDialog()
     local views = {}
@@ -2153,7 +2185,10 @@ function M.showSetApiDialog()
         {
             EditText,
             id = "apiInput",
-            hint = "Paste Gemini API Key here...",
+            hint = "Paste one or more Gemini API keys, one per line",
+            minLines = 4,
+            maxLines = 10,
+            gravity = Gravity.TOP,
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#F5F5F5",
@@ -2164,7 +2199,7 @@ function M.showSetApiDialog()
         {
             Button,
             id = "testBtn",
-            text = "TEST API KEY",
+            text = "TEST API KEYS",
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#FF9800",
@@ -2175,7 +2210,7 @@ function M.showSetApiDialog()
         {
             Button,
             id = "saveBtn",
-            text = "SAVE API KEY",
+            text = "SAVE API KEYS",
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#4CAF50",
@@ -2196,55 +2231,66 @@ function M.showSetApiDialog()
     }
 
     local apiDialog = LuaDialog(context)
-    apiDialog.setTitle("Set API Key")
+    apiDialog.setTitle("Set API Keys")
     apiDialog.setView(loadlayout(layout, views))
     apiDialog.setCancelable(true)
 
-    views.apiInput.setText(M.cfg.apiKey)
+    views.apiInput.setText(M.cfg.apiKeys)
 
     views.testBtn.onClick = M.safe("testApi", function()
-        local key = M.sanitizeKey(views.apiInput.getText().toString())
-        views.apiInput.setText(key)
-        if key == "" then
+        local keys = M.parseKeys(views.apiInput.getText().toString())
+        if #keys == 0 then
             M.speakOnly("Please paste an API key first.")
             return
         end
 
-        M.speakOnly("Testing API key.")
+        M.speakOnly("Testing " .. tostring(#keys) .. " API keys.")
         views.testBtn.setText("TESTING...")
         views.testBtn.setEnabled(false)
+        local results = {}
 
-        local testUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=" .. key
-        local okGet, errGet = M.httpGet(testUrl, function(code, content)
+        local function finish()
             M.runOnUi(function()
-                views.testBtn.setText("TEST API KEY")
+                views.testBtn.setText("TEST API KEYS")
                 views.testBtn.setEnabled(true)
-                if code == 200 then
-                    M.speakOnly("API key is valid and active.")
-                else
-                    M.logIssue("TestApiKey", "HTTP " .. tostring(code))
-                    M.speakOnly("API key is invalid. Code: " .. tostring(code))
-                end
+                M.speakOnly(table.concat(results, ". "))
+                M.showToast(table.concat(results, "\n"))
             end)
-        end)
-        if not okGet then
-            views.testBtn.setText("TEST API KEY")
-            views.testBtn.setEnabled(true)
-            M.logIssue("TestApiKey", tostring(errGet))
-            M.speakOnly("Test request failed: " .. tostring(errGet))
         end
+
+        local function testOne(i)
+            if i > #keys then finish() return end
+            local testUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=" .. keys[i]
+            local okGet, errGet = M.httpGet(testUrl, function(code, content)
+                if code == 200 then
+                    table.insert(results, "Key " .. i .. " is valid")
+                else
+                    M.logIssue("TestApiKey", "Key " .. i .. " HTTP " .. tostring(code))
+                    table.insert(results, "Key " .. i .. " failed, code " .. tostring(code))
+                end
+                testOne(i + 1)
+            end)
+            if not okGet then
+                M.logIssue("TestApiKey", "Key " .. i .. " request failed")
+                table.insert(results, "Key " .. i .. " request failed")
+                testOne(i + 1)
+            end
+        end
+        testOne(1)
     end)
 
     views.saveBtn.onClick = M.safe("saveApi", function()
-        local apikey = M.sanitizeKey(views.apiInput.getText().toString())
-        views.apiInput.setText(apikey)
-        if apikey == "" then
+        local keys = M.parseKeys(views.apiInput.getText().toString())
+        if #keys == 0 then
             M.speakOnly("Please paste an API key first.")
             return
         end
-        M.cfg.apiKey = apikey
+        M.cfg.apiKeys = table.concat(keys, "\n")
+        M.cfg.apiKey = keys[1]
+        S.keyIndex = 1
+        views.apiInput.setText(M.cfg.apiKeys)
         M.saveSettings()
-        M.speakOnly("API key saved.")
+        M.speakOnly(tostring(#keys) .. (#keys == 1 and " API key saved." or " API keys saved."))
         apiDialog.dismiss()
     end)
 
@@ -2266,7 +2312,7 @@ function M.showSettingsDialog()
         {
             Button,
             id = "setApiBtn",
-            text = "SET API KEY",
+            text = "SET API KEYS",
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#2196F3",
@@ -2313,17 +2359,6 @@ function M.showSettingsDialog()
         },
         {
             Button,
-            id = "aboutBtn",
-            text = "ABOUT",
-            layout_width = "fill",
-            layout_height = "wrap",
-            backgroundColor = "#5E35B1",
-            textColor = "#FFFFFF",
-            padding = "12dp",
-            layout_marginBottom = "14dp"
-        },
-        {
-            Button,
             id = "goBackBtn",
             text = "GO BACK",
             layout_width = "fill",
@@ -2342,7 +2377,6 @@ function M.showSettingsDialog()
     views.setApiBtn.onClick = M.safe("setApi", function() M.showSetApiDialog() end)
     views.guideBtn.onClick = M.safe("guide", function() M.showGuideDialog() end)
     views.reportBtn.onClick = M.safe("report", function() M.showReportIssueDialog() end)
-    views.aboutBtn.onClick = M.safe("about", function() M.showAboutDialog() end)
 
     local modelAdapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, M.MODEL_LIST)
     modelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
@@ -2443,10 +2477,23 @@ function M.showMain()
                     },
                     {
                         TextView,
-                        text = "Select Mood / Style (24 Styles):",
+                        text = "Select Mood / Style:",
                         textSize = 13,
                         textColor = "#333333",
                         paddingBottom = "4dp"
+                    },
+                    {
+                        TextView,
+                        id = "customPromptView",
+                        text = "",
+                        textSize = 13,
+                        textColor = "#1B5E20",
+                        backgroundColor = "#E8F5E9",
+                        padding = "8dp",
+                        layout_width = "fill",
+                        layout_height = "wrap",
+                        layout_marginBottom = "6dp",
+                        visibility = View.GONE
                     },
                     {
                         Spinner,
@@ -2454,27 +2501,6 @@ function M.showMain()
                         layout_width = "fill",
                         layout_height = "wrap",
                         backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    },
-                    {
-                        TextView,
-                        text = "Custom Style Line (optional, replaces the style above):",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        EditText,
-                        id = "customStyleInput",
-                        hint = "Paste your own style line, or leave empty",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        minLines = 2,
-                        maxLines = 6,
-                        gravity = Gravity.TOP,
-                        backgroundColor = "#F5F5F5",
-                        padding = "10dp",
-                        textSize = 14,
                         layout_marginBottom = "10dp"
                     }
                 },
@@ -2815,18 +2841,6 @@ function M.showMain()
         views.customMinInput.setInputType(InputType.TYPE_CLASS_NUMBER)
     end)
 
-    views.customStyleInput.setText(M.cfg.customStyle)
-    views.customStyleInput.addTextChangedListener({
-        afterTextChanged = function(editable)
-            if M.isUiInitializing then return end
-            pcall(function()
-                M.cfg.customStyle = editable.toString()
-                M.saveSettings()
-                M.refreshActionButtons()
-            end)
-        end
-    })
-
     views.customMinInput.setText(M.cfg.customMinutes)
     views.customMinInput.addTextChangedListener({
         afterTextChanged = function(editable)
@@ -2907,7 +2921,115 @@ function M.showMain()
         applyModeVisibility()
     end)
     bindSpinner(views.singleVoiceSpin, M.VOICE_LIST, M.RAW_VOICES, M.cfg.singleVoice, function(v) M.cfg.singleVoice = v end)
-    bindSpinner(views.singleStyleSpin, M.SINGLE_STYLE_LIST, nil, M.cfg.singleStyle, function(v) M.cfg.singleStyle = v end)
+    local function selectStyle(name)
+        for i, v in ipairs(M.SINGLE_STYLE_LIST) do
+            if v == name then views.singleStyleSpin.setSelection(i - 1) break end
+        end
+    end
+
+    local function refreshCustomLabel()
+        local line = M.getCustomStyle()
+        if line ~= "" then
+            views.customPromptView.setText("Custom prompt (tap to edit): " .. line)
+            views.customPromptView.setVisibility(View.VISIBLE)
+        else
+            views.customPromptView.setText("")
+            views.customPromptView.setVisibility(View.GONE)
+        end
+    end
+
+    local customDialogOpen = false
+    local lastDropdownStyle = "Default / Normal"
+    if M.cfg.singleStyle ~= M.CUSTOM_STYLE_NAME then lastDropdownStyle = M.cfg.singleStyle end
+
+    local function showCustomPromptDialog()
+        if customDialogOpen then return end
+        customDialogOpen = true
+        local dv = {}
+        local layout = {
+            LinearLayout,
+            orientation = "vertical",
+            padding = "18dp",
+            layout_width = "fill",
+            layout_height = "wrap",
+            {
+                EditText,
+                id = "promptInput",
+                hint = "Write or paste your custom prompt...",
+                layout_width = "fill",
+                layout_height = "wrap",
+                minLines = 4,
+                maxLines = 10,
+                gravity = Gravity.TOP,
+                backgroundColor = "#F5F5F5",
+                padding = "10dp",
+                textSize = 14,
+                layout_marginBottom = "10dp"
+            },
+            {
+                Button,
+                id = "savePromptBtn",
+                text = "SAVE",
+                layout_width = "fill",
+                layout_height = "wrap",
+                backgroundColor = "#2E7D32",
+                textColor = "#FFFFFF",
+                padding = "12dp",
+                layout_marginBottom = "8dp"
+            },
+            {
+                Button,
+                id = "cancelPromptBtn",
+                text = "CANCEL",
+                layout_width = "fill",
+                layout_height = "wrap",
+                backgroundColor = "#9E9E9E",
+                textColor = "#FFFFFF",
+                padding = "12dp"
+            }
+        }
+        local dlg = LuaDialog(context)
+        dlg.setTitle("Custom prompt")
+        dlg.setView(loadlayout(layout, dv))
+        dlg.setCancelable(false)
+        dv.promptInput.setText(M.cfg.customStyle)
+
+        local function close()
+            customDialogOpen = false
+            dlg.dismiss()
+            selectStyle(M.cfg.singleStyle)
+            refreshCustomLabel()
+            M.refreshActionButtons()
+        end
+
+        dv.savePromptBtn.onClick = M.safe("savePrompt", function()
+            local line = M.trim(dv.promptInput.getText().toString())
+            M.cfg.customStyle = line
+            if line ~= "" then
+                M.cfg.singleStyle = M.CUSTOM_STYLE_NAME
+                M.speakOnly("Custom prompt saved.")
+            else
+                M.cfg.singleStyle = lastDropdownStyle
+                M.speakOnly("Custom prompt cleared.")
+            end
+            M.saveSettings()
+            close()
+        end)
+        dv.cancelPromptBtn.onClick = M.safe("cancelPrompt", close)
+        dlg.show()
+    end
+
+    bindSpinner(views.singleStyleSpin, M.SINGLE_STYLE_LIST, nil, M.cfg.singleStyle, function(v)
+        if v == M.CUSTOM_STYLE_NAME then
+            if M.cfg.singleStyle ~= M.CUSTOM_STYLE_NAME then showCustomPromptDialog() end
+        else
+            M.cfg.singleStyle = v
+            lastDropdownStyle = v
+        end
+        refreshCustomLabel()
+    end)
+    views.customPromptView.onClick = M.safe("editPrompt", showCustomPromptDialog)
+    refreshCustomLabel()
     bindSpinner(views.maleSpin, M.MALE_VOICES, nil, M.cfg.maleVoice, function(v) M.cfg.maleVoice = v end)
     bindSpinner(views.femaleSpin, M.FEMALE_VOICES, nil, M.cfg.femaleVoice, function(v) M.cfg.femaleVoice = v end)
     bindSpinner(views.bcMoodSpin, M.BROADCAST_MOODS, nil, M.cfg.bcMood, function(v) M.cfg.bcMood = v end)
