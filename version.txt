@@ -1,2 +1,2 @@
-1.6
-New: more music including news, music box with sample and volume, smoother repeat.
+1.7
+New home screen, ready-part playback, one music picker, text import, and WAV or M4A export.

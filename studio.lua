@@ -219,47 +219,16 @@ M.BROADCAST_MOODS = {
     "Interview / Talk Show"
 }
 
--- Complete English (USA) User Guide
+-- User guide for the rebuilt home screen
 M.USER_GUIDE_TEXT = table.concat({
-    "GEMINI AUDIO & BROADCAST STUDIO - USER GUIDE (ENGLISH USA)",
-    "",
-    "Welcome to Gemini Audio & Broadcast Studio, an all-in-one AI audio production extension for Jieshuo Screen Reader. You can generate studio-quality single-narrator voiceovers or realistic two-host (Male + Female) podcasts and broadcasts in 20 languages.",
-    "",
-    "1. FIRST-TIME SETUP (API KEYS):",
-    "- Open SETTING at the bottom of the main screen and tap SET API KEYS.",
-    "- Paste one or more Gemini API Keys, one per line, tap TEST API KEYS, then SAVE API KEYS.",
-    "- When a key reaches its limit, the next key is used automatically. Keys from the same Google project share one limit.",
-    "",
-    "2. CHOOSING YOUR MODE:",
-    "- Use the Select Mode dropdown at the top of the main screen:",
-    "  * Single Speaker (TTS & Story): Choose from 30 voices and 24 narration styles (including Funny Jokes, Storytelling, Islamic Tilawat/Naat/Waqia, News, and more).",
-    "  * 2-Host Broadcast (Male + Female): Choose a Male Voice (Speaker 1), a Female Voice (Speaker 2), and 19 broadcast moods (including Funny Jokes, Comedy, Debate, Storytelling, and Talk Show).",
-    "",
-    "3. LANGUAGE & DURATION:",
-    "- Select any of the 20 supported languages (English USA, Urdu Pakistan, Roman Urdu, Hindi, Bengali, Nepali, Arabic, Punjabi, Pashto, Sindhi, Farsi, Chinese, and more).",
-    "- Select a target duration (1, 5, 10, 15 Minutes) or choose Custom Minutes to enter any exact length you want.",
-    "",
-    "4. TWO-STEP WORKFLOW (CREATE SCRIPT vs. GENERATE AUDIO):",
-    "- CREATE SCRIPT: Type any topic (or instructions to improve an existing script) in the text box and tap CREATE SCRIPT. The AI will write a clean script directly into the text box without generating audio yet. You can read, edit, copy, or clear it until you are satisfied.",
-    "- GENERATE AUDIO: When your script or pasted text is ready, tap GENERATE AUDIO. The extension will convert it into smooth, consistent studio audio with locked voice tone and pitch.",
-    "",
-    "5. PROGRESS, BACKGROUND WORK & AUTO-RESUME:",
-    "- Progress updates in 5% steps (5%, 10%, 15%... 100%) and shows how many parts are completed and remaining.",
-    "- If you tap EXIT while audio is generating, the job continues safely in the background. Re-open the extension anytime to check progress.",
-    "- If a network or server error occurs mid-way, all completed parts are saved automatically. Tap RESUME AUDIO to continue from the exact unfinished part.",
-    "",
-    "BACKGROUND MUSIC:",
-    "- Pick a track in the list. A box opens with PLAY SAMPLE, volume and SAVE MUSIC. It stays until you change it. Pick Off to turn music off.",
-    "- Tap the music name above the list to change its volume. Short music repeats automatically.",
-    "- In the folder list, tap a folder to open it and tap a music file to hear it, then tap USE THIS FILE, then save it.",
-    "- To change music on audio already made: save the new music, then tap MERGE SAVED. No API use. This works until you download or clear.",
-    "",
-    "6. PLAY, SHARE, DOWNLOAD & REPORT ISSUE:",
-    "- Tap PLAY / PAUSE to listen with full duration display.",
-    "- Tap SHARE to send your generated audio to any app via Android's share menu.",
-    "- Tap DOWNLOAD to save the WAV file to your Downloads folder. Downloading automatically clears the text box and any old error logs.",
-    "- If you ever encounter a technical issue, open SETTING -> REPORT ISSUE to copy the error log."
-}, "\n")
+    '1. Write or paste text, or use Import File to select a local text file. Supported PDFs require Android 15 or newer; scanned PDFs are not supported.',
+    '2. Choose a voice, background music, prompt and language. Music changes take effect only after Save Music. Select Off to remove music.',
+    '3. Choose Generate Audio, Single Speaker or Generate Audio, Two Speakers. Use Speaker1: and Speaker2: dialogue for two speakers.',
+    '4. The Generating Audio window shows the ready-part count. Play a completed part, pause or stop its playback, or work in background. These playback buttons do not stop generation.',
+    '5. When audio is ready, use Play, Download or Share. Settings lets you choose WAV or M4A. If the results window cannot open while the phone is in the background, reopen the plugin.',
+    '6. To remix with different music before downloading, return home, save your music choice, and generate using the same text and settings. Saved parts are reused without new API calls.',
+    '7. Use Create Script to get a draft based on the text box. Settings also has API keys, model selection and Report Issue.',
+}, '\n\n')
 
 -- Preferences & Storage Paths
 M.prefs = context.getSharedPreferences("Jieshuo_Gemini_ABS_Pro", Context.MODE_PRIVATE)
@@ -447,29 +416,7 @@ function M.updateProgress(pct, msg, shouldSpeak)
     if msg ~= nil then
         S.statusText = tostring(msg)
     end
-    local displayStr = "[" .. tostring(S.percent) .. "%] " .. S.statusText
-
-    M.runOnUi(function()
-        if S.ui then
-            if S.ui.statusText then
-                pcall(function() S.ui.statusText.setText(displayStr) end)
-            end
-            if S.ui.generateBtn and S.isGenerating then
-                pcall(function()
-                    S.ui.generateBtn.setEnabled(false)
-                    S.ui.generateBtn.setText("GENERATING AUDIO (" .. tostring(S.percent) .. "%)...")
-                    M.setBtnColor(S.ui.generateBtn, "#9E9E9E")
-                end)
-            end
-            if S.ui.createScriptBtn and S.isWritingScript then
-                pcall(function()
-                    S.ui.createScriptBtn.setEnabled(false)
-                    S.ui.createScriptBtn.setText("WRITING SCRIPT (" .. tostring(S.percent) .. "%)...")
-                    M.setBtnColor(S.ui.createScriptBtn, "#9E9E9E")
-                end)
-            end
-        end
-    end)
+    M.runOnUi(M.renderProgress)
 
     if shouldSpeak and msg then
         M.speakOnly(msg)
@@ -912,68 +859,8 @@ function M.getBcResumeStatus(txt)
 end
 
 function M.refreshActionButtons()
-    M.runOnUi(function()
-        if not S.ui then return end
-
-        -- Refresh Create Script Button
-        if S.ui.createScriptBtn then
-            if S.isWritingScript then
-                S.ui.createScriptBtn.setEnabled(false)
-                S.ui.createScriptBtn.setText("WRITING SCRIPT (" .. tostring(S.percent) .. "%)...")
-                M.setBtnColor(S.ui.createScriptBtn, "#9E9E9E")
-            elseif S.isGenerating then
-                S.ui.createScriptBtn.setEnabled(false)
-                S.ui.createScriptBtn.setText("CREATE SCRIPT")
-                M.setBtnColor(S.ui.createScriptBtn, "#9E9E9E")
-            else
-                S.ui.createScriptBtn.setEnabled(true)
-                S.ui.createScriptBtn.setText("CREATE SCRIPT")
-                M.setBtnColor(S.ui.createScriptBtn, "#6A1B9A")
-            end
-        end
-
-        -- Refresh Generate Audio Button
-        if S.ui.generateBtn then
-            if S.isGenerating then
-                S.ui.generateBtn.setEnabled(false)
-                S.ui.generateBtn.setText("GENERATING AUDIO (" .. tostring(S.percent) .. "%)...")
-                M.setBtnColor(S.ui.generateBtn, "#9E9E9E")
-                return
-            elseif S.isWritingScript then
-                S.ui.generateBtn.setEnabled(false)
-                S.ui.generateBtn.setText("GENERATE AUDIO")
-                M.setBtnColor(S.ui.generateBtn, "#9E9E9E")
-                return
-            end
-
-            local txt = M.cfg.userText
-            if S.ui.textInput then
-                pcall(function() txt = S.ui.textInput.getText().toString() end)
-            end
-
-            local doneCount, totalParts = 0, 0
-            if M.cfg.mode == M.MODE_LIST[1] then
-                doneCount, totalParts = M.getSingleResumeStatus(txt)
-            else
-                doneCount, totalParts = M.getBcResumeStatus(txt)
-            end
-
-            S.ui.generateBtn.setEnabled(true)
-            if doneCount > 0 and doneCount < totalParts then
-                S.ui.generateBtn.setText("RESUME AUDIO (PART " .. tostring(doneCount + 1) .. "/" .. tostring(totalParts) .. ")")
-                M.setBtnColor(S.ui.generateBtn, "#FF8F00")
-            elseif doneCount > 0 and doneCount == totalParts then
-                S.ui.generateBtn.setText("MERGE SAVED (" .. tostring(totalParts) .. "/" .. tostring(totalParts) .. ")")
-                M.setBtnColor(S.ui.generateBtn, "#43A047")
-            else
-                S.ui.generateBtn.setText("GENERATE AUDIO")
-                M.setBtnColor(S.ui.generateBtn, "#2196F3")
-            end
-        end
-    end)
+    M.runOnUi(M.renderProgress)
 end
-
--- Shared WAV Merger & UI Completion
 
 function M.mergePcmFilesToWav(partFilesList, pauseMs, filePrefix)
     local totalDurationSec = 0
@@ -1631,139 +1518,17 @@ function M.showMusicDialog(name, path, volume, onClose)
     dlg.show()
 end
 
--- Folder browser: tap a folder to open it, tap a music file to hear it, then Use This File
-function M.showMusicBrowser(onDone)
-    local root = tostring(Environment.getExternalStorageDirectory().getPath())
-    local dir = M.prefs.getString("music_folder", root)
-    if not File(dir).exists() then dir = root end
-    local views = {}
-    local entries, chosen, player = {}, nil, nil
-
-    local layout = {
-        LinearLayout,
-        orientation = "vertical",
-        padding = "14dp",
-        layout_width = "fill",
-        layout_height = "wrap",
-        { TextView, id = "pathText", text = "", textSize = 13, textColor = "#1565C0", paddingBottom = "6dp" },
-        { ListView, id = "fileList", layout_width = "fill", layout_height = "300dp" },
-        { Button, id = "useBtn", text = "USE THIS FILE", layout_width = "fill", layout_height = "wrap" },
-        { Button, id = "stopBtn", text = "STOP PREVIEW", layout_width = "fill", layout_height = "wrap" },
-        { Button, id = "closeBtn", text = "GO BACK", layout_width = "fill", layout_height = "wrap" }
-    }
-
-    local dlg = LuaDialog(context)
-    dlg.setTitle("Choose your own music")
-    dlg.setView(loadlayout(layout, views))
-    dlg.setCancelable(false)
-
-    local function stopPreview()
-        if player then
-            pcall(function() player.stop() end)
-            pcall(function() player.release() end)
-            player = nil
-        end
-    end
-
-    local function show(path)
-        dir = path
-        local folders, files = {}, {}
-        local list = File(dir).listFiles()
-        if list then
-            for i = 0, #list - 1 do
-                local f = list[i]
-                local name = tostring(f.getName())
-                if name:sub(1, 1) ~= "." then
-                    if f.isDirectory() then table.insert(folders, { kind = "folder", name = name })
-                    elseif M.isAudioName(name) then table.insert(files, { kind = "file", name = name }) end
-                end
-            end
-        end
-        local function byName(a, b) return a.name:lower() < b.name:lower() end
-        table.sort(folders, byName)
-        table.sort(files, byName)
-
-        entries = {}
-        local labels = {}
-        if dir ~= root then
-            table.insert(entries, { kind = "back" })
-            table.insert(labels, "Back to previous folder")
-        end
-        for _, e in ipairs(folders) do table.insert(entries, e) table.insert(labels, "Folder: " .. e.name) end
-        for _, e in ipairs(files) do table.insert(entries, e) table.insert(labels, e.name) end
-        if #labels == 0 then labels = { "No folders or music here" } end
-
-        views.pathText.setText(dir)
-        views.fileList.setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, labels))
-    end
-
-    views.fileList.onItemClickListener = {
-        onItemClick = function(parent, view, position, id)
-            local e = entries[position + 1]
-            if not e then return end
-            stopPreview()
-            if e.kind == "back" then
-                show(dir:match("^(.*)/[^/]+$") or root)
-            elseif e.kind == "folder" then
-                show(dir .. "/" .. e.name)
-            else
-                chosen = dir .. "/" .. e.name
-                local ok = pcall(function()
-                    player = MediaPlayer()
-                    player.setDataSource(chosen)
-                    player.prepare()
-                    player.start()
-                end)
-                if not ok then M.speakOnly("This file cannot be played.") end
-            end
-        end
-    }
-
-    local function close(path)
-        stopPreview()
-        dlg.dismiss()
-        onDone(path)
-    end
-
-    views.useBtn.onClick = M.safe("useMusic", function()
-        if not chosen then M.speakOnly("Tap a music file first.") return end
-        local ed = M.prefs.edit()
-        ed.putString("music_folder", chosen:match("^(.*)/[^/]+$") or root)
-        ed.commit()
-        close(chosen)
-    end)
-    views.stopBtn.onClick = M.safe("stopPreview", stopPreview)
-    views.closeBtn.onClick = M.safe("closeBrowser", function() close(nil) end)
-
-    show(dir)
-    dlg.show()
-end
-
 function M.onAudioReadyUI(totalDurationSec, labelPrefix)
-    M.applyMusic(function() M.showAudioReady(totalDurationSec, labelPrefix) end)
-end
-
-function M.showAudioReady(totalDurationSec, labelPrefix)
-    local shortDur, spokenDur = M.formatDurationText(totalDurationSec)
-    S.currentDurationStr = shortDur
-    S.isGenerating = false
-    M.updateProgress(100, labelPrefix .. " Ready (" .. shortDur .. ")", true)
-
-    M.runOnUi(function()
-        if S.ui then
-            pcall(function()
-                if S.ui.resultLayout then S.ui.resultLayout.setVisibility(View.VISIBLE) end
-                if S.ui.durationLabel then
-                    S.ui.durationLabel.setText(labelPrefix .. " Length: " .. S.currentDurationStr)
-                end
-                if S.ui.playBtn then
-                    S.ui.playBtn.setText("PLAY (" .. S.currentDurationStr .. ")")
-                    S.ui.playBtn.setEnabled(true)
-                end
-            end)
-        end
+    M.applyMusic(function()
+        S.currentDurationStr = M.formatDurationText(totalDurationSec)
+        S.isGenerating = false
+        M.updateProgress(100, labelPrefix .. ' ready (' .. S.currentDurationStr .. ')', true)
+        S.route = 'ready'
+        M.runOnUi(function()
+            local ok = pcall(S.showResult or M.showResult)
+            if not ok then S.route = 'ready'; M.speakOnly('Open the plugin to play or save your audio.') end
+        end)
     end)
-    M.refreshActionButtons()
 end
 
 -- Text & Script Parsers
@@ -1941,6 +1706,7 @@ function M.startCreateScriptJob(inputText)
 
     local function failScript(msg)
         S.isWritingScript = false
+        if S.ui and S.ui.textInput then M.runOnUi(function() if S.ui and S.ui.textInput then S.ui.textInput.setEnabled(true) end end) end
         M.logIssue("CreateScript", msg)
         M.updateProgress(0, msg, true)
         M.refreshActionButtons()
@@ -2049,6 +1815,7 @@ function M.startCreateScriptJob(inputText)
                     end)
 
                     S.isWritingScript = false
+                    if S.ui and S.ui.textInput then M.runOnUi(function() if S.ui and S.ui.textInput then S.ui.textInput.setEnabled(true) end end) end
                     M.updateProgress(100, "Script Ready in EditBox! Review it and tap GENERATE AUDIO.", true)
                     M.refreshActionButtons()
                 else
@@ -2110,6 +1877,9 @@ function M.startSingleSpeakerAudioJob(inputText)
             local pf = M.getSinglePartFile(i)
             if pf.exists() and pf.length() > 100 then startIdx = i + 1 else break end
         end
+
+        S.partsReady, S.partsTotal = startIdx - 1, totalParts
+        M.refreshActionButtons()
 
         local function finishMerge()
             M.updateProgress(95, "Merging all " .. tostring(totalParts) .. " parts...", false)
@@ -2231,6 +2001,7 @@ function M.startSingleSpeakerAudioJob(inputText)
                         return
                     end
 
+                    S.partsReady = partIdx
                     local remAfter = totalParts - partIdx
                     local donePct = math.max(5, math.floor((partIdx / totalParts) * 90))
                     M.updateProgress(donePct, "Parts: " .. tostring(partIdx) .. "/" .. tostring(totalParts) .. " done | " .. tostring(remAfter) .. " remaining", false)
@@ -2308,6 +2079,9 @@ function M.startBroadcastAudioJob(inputText)
             local pf = M.getBcPartFile(i)
             if pf.exists() and pf.length() > 100 then startIdx = i + 1 else break end
         end
+
+        S.partsReady, S.partsTotal = startIdx - 1, totalParts
+        M.refreshActionButtons()
 
         local function finishMerge()
             M.updateProgress(95, "Merging all " .. tostring(totalParts) .. " broadcast parts...", false)
@@ -2436,6 +2210,7 @@ function M.startBroadcastAudioJob(inputText)
                         return
                     end
 
+                    S.partsReady = partIdx
                     local remAfter = totalParts - partIdx
                     local donePct = math.max(5, math.floor((partIdx / totalParts) * 90))
                     M.updateProgress(donePct, "Parts: " .. tostring(partIdx) .. "/" .. tostring(totalParts) .. " done | " .. tostring(remAfter) .. " remaining", false)
@@ -2486,7 +2261,7 @@ end
 
 local function makeSafeFileName(rawName)
     local s = M.trim(rawName or "")
-    s = s:gsub("%.wav$", ""):gsub("%.WAV$", "")
+    s = s:gsub("%.[wW][aA][vV]$", ""):gsub("%.[mM]4[aA]$", "")
     s = s:gsub("[^%w%-%_ ]", ""):gsub("%s+", "_")
     s = s:gsub("_+", "_"):gsub("^_", ""):gsub("_$", "")
     if #s > 45 then s = string.sub(s, 1, 45) end
@@ -2506,19 +2281,165 @@ end
 
 -- Share Audio (Auto-Closes Overlay First So Share Menu Opens Immediately)
 
+-- Decode bounded local text without passing file contents to an external service.
+function M.readTextFile(path)
+    if path:lower():match('%.pdf$') then
+        if Build.VERSION.SDK_INT < 35 then return nil, 'This Android version cannot extract PDF text here. Open the PDF and copy the text, or save it as TXT.' end
+        local fd, renderer, page
+        local good, value = pcall(function()
+            local Renderer = luajava.bindClass('android.graphics.pdf.PdfRenderer')
+            fd = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = Renderer(fd)
+            local result, n = {}, 0
+            for i = 0, math.min(renderer.getPageCount(), 100) - 1 do
+                page = renderer.openPage(i)
+                local blocks = page.getTextContents()
+                for j = 0, blocks.size() - 1 do
+                    local text = tostring(blocks.get(j).getText())
+                    n = n + #text
+                    if n > M.MAX_CHAR_LIMIT * 4 then error('PDF is too long') end
+                    table.insert(result, text)
+                end
+                page.close(); page = nil
+            end
+            if renderer.getPageCount() > 100 then error('PDF exceeds 100 pages') end
+            return M.trim(table.concat(result, '\n'))
+        end)
+        if page then pcall(function() page.close() end) end
+        if renderer then pcall(function() renderer.close() end)
+        elseif fd then pcall(function() fd.close() end) end
+        if not good or value == '' then return nil, 'No readable text could be imported. Scanned, encrypted and damaged PDFs are not supported.' end
+        return value
+    end
+    local stream = io.open(path, 'rb')
+    if not stream then return nil, 'Cannot read this file.' end
+    local bytes = stream:read(M.MAX_CHAR_LIMIT * 4 + 8) or ''
+    stream:close()
+    if bytes:sub(1,3) == '\239\187\191' then bytes = bytes:sub(4) end
+    if bytes == '' then return nil, 'This file is empty.' end
+    if bytes:find('[%z\1-\8\11\12\14-\31]') or not utf8.len(bytes) then return nil, 'This file is not readable UTF-8 text.' end
+    return bytes
+end
+
+function M.openTextImport()
+    M.closeScreen(); S.route = 'import'
+    M.openLocalBrowser('Import file', function(path)
+        if not path then M.showHome(); return end
+        local text, err = M.readTextFile(path)
+        if text then
+            local n = utf8.len(text)
+            if not n then text = nil; err = 'This file has invalid text.'
+            else
+                local units = n
+                for _, cp in utf8.codes(text) do if cp > 65535 then units = units + 1 end end
+                if units > M.MAX_CHAR_LIMIT then text = nil; err = 'This file exceeds the text limit. Split it into smaller files.' end
+            end
+        end
+        if not text then M.showHome(); M.speakOnly(err or 'Import failed.'); return end
+        local views, show = M.screen('Import text', { label('file', 'Replace the text box with text from ' .. (path:match('([^/]+)$') or 'this file') .. '?'), button('yes', 'IMPORT TEXT'), button('no', 'CANCEL') })
+        views.yes.onClick = function() M.cfg.userText = text; M.saveDraftText(text); M.showHome(); M.speakOnly('Text imported.') end
+        views.no.onClick = M.showHome
+        show()
+    end)
+end
+
+-- Encode from the completed mono PCM WAV, after the background track has been mixed.
+function M.encodeM4a(wavPath, done)
+    local muxer, encoder, input, muxStarted, outputTrack
+    local rate = 24000
+    local path = M.baseStorageDir.getPath() .. '/gemini_export_' .. tostring(os.time()) .. '.m4a'
+    local function clean(success, err)
+        if input then pcall(function() input.close() end) end
+        if encoder then pcall(function() encoder.stop() end); pcall(function() encoder.release() end) end
+        local muxOk = false
+        if muxer then
+            if muxStarted then muxOk = pcall(function() muxer.stop() end) end
+            pcall(function() muxer.release() end)
+        end
+        if success and muxOk and File(path).exists() then done(path)
+        else pcall(function() File(path).delete() end); done(nil, err or 'No AAC audio was written.') end
+    end
+    local good, err = pcall(function()
+        local AudioFormat = luajava.bindClass('android.media.MediaFormat')
+        local Muxer = luajava.bindClass('android.media.MediaMuxer')
+        input = FileInputStream(File(wavPath)); assert(input.skip(44) == 44, 'WAV header missing')
+        local format = AudioFormat.createAudioFormat('audio/mp4a-latm', rate, 1)
+        format.setInteger('aac-profile', 2) -- AAC-LC
+        format.setInteger('bitrate', 64000)
+        encoder = MediaCodec.createEncoderByType('audio/mp4a-latm')
+        encoder.configure(format, nil, nil, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        encoder.start()
+        muxer = Muxer(path, 0) -- MUXER_OUTPUT_MPEG_4
+    end)
+    if not good then clean(false, err); return end
+    local buf, info = byte[8192], MediaCodec.BufferInfo()
+    local frames, inputDone, idle = 0, false, 0
+    M.runSteps(function()
+        for i = 1, 8 do
+            local progressed = false
+            if not inputDone then
+                local j = encoder.dequeueInputBuffer(0)
+                if j >= 0 then
+                    local dest = encoder.getInputBuffer(j); dest.clear()
+                    local n = input.read(buf, 0, math.min(8192, (dest.remaining() // 2) * 2))
+                    local pts = (frames * 1000000) // rate
+                    if n == -1 then encoder.queueInputBuffer(j, 0, 0, pts, 4); inputDone = true
+                    else assert(n > 0 and n % 2 == 0, 'Invalid PCM byte count'); dest.put(buf, 0, n); encoder.queueInputBuffer(j, 0, n, pts, 0); frames = frames + n // 2 end
+                    progressed = true
+                end
+            end
+            local j = encoder.dequeueOutputBuffer(info, 0)
+            if j == -2 then
+                outputTrack = muxer.addTrack(encoder.getOutputFormat()); muxer.start(); muxStarted = true; progressed = true
+            elseif j >= 0 then
+                local flags = info.flags
+                if info.size > 0 and flags & 2 == 0 then
+                    assert(muxStarted, 'Missing AAC output format')
+                    local data = encoder.getOutputBuffer(j)
+                    data.position(info.offset); data.limit(info.offset + info.size)
+                    muxer.writeSampleData(outputTrack, data, info)
+                end
+                encoder.releaseOutputBuffer(j, false); progressed = true
+                if flags & 4 ~= 0 then return true end
+            end
+            if progressed then idle = 0 else idle = idle + 1 end
+            assert(idle < 2000, 'AAC encoder stopped responding')
+        end
+        return false
+    end, clean)
+end
+
+function M.exportAudio(action, name)
+    if S.exporting or not S.generatedAudioPath then return end
+    local source = S.generatedAudioPath
+    if M.outputFormat ~= 'M4A' then action(name, source, '.wav', 'audio/wav'); return end
+    S.exporting = true
+    M.speakOnly('Preparing M4A audio.')
+    M.encodeM4a(source, function(path, err)
+        S.exporting = false
+        if not path then M.logIssue('M4A export', tostring(err)); M.speakOnly('M4A export failed. Select WAV in Settings to save a WAV file.'); return end
+        local ok, why = pcall(action, name, path, '.m4a', 'audio/mp4')
+        pcall(function() File(path).delete() end)
+        if not ok then M.logIssue('Export', tostring(why)); M.speakOnly('Could not export the audio.') end
+    end)
+end
 function M.shareAudio()
+    M.exportAudio(M.shareFile)
+end
+
+function M.shareFile(_, path, ext, mime)
     if not S.generatedAudioPath then
         M.speakOnly("Please generate audio first.")
         return
     end
 
-    local sourceFile = File(S.generatedAudioPath)
+    local sourceFile = File(path)
     if not sourceFile.exists() then
         M.speakOnly("Audio file not found.")
         return
     end
 
-    local fileName = getDefaultDownloadName() .. ".wav"
+    local fileName = getDefaultDownloadName() .. ext
     local shareUri = nil
     local lastErr = ""
 
@@ -2527,7 +2448,7 @@ function M.shareAudio()
             local input = FileInputStream(sourceFile)
             local values = ContentValues()
             values.put("_display_name", fileName)
-            values.put("mime_type", "audio/wav")
+            values.put("mime_type", mime)
             values.put("relative_path", Environment.DIRECTORY_DOWNLOADS)
             local resolver = context.getContentResolver()
             local DownloadsClass = luajava.bindClass("android.provider.MediaStore$Downloads")
@@ -2564,23 +2485,13 @@ function M.shareAudio()
         return
     end
 
-    -- Close overlay dialog first so Android Share Sheet appears right on top
-    if M.mainDialogRef then
-        pcall(function()
-            if S.ui and S.ui.textInput then
-                M.saveDraftText(S.ui.textInput.getText().toString())
-            end
-            S.ui = nil
-            M.mainDialogRef.dismiss()
-            M.mainDialogRef = nil
-        end)
-    end
+    M.closeScreen()
 
     M.speakOnly("Opening share menu.")
     M.delay(200, function()
         local okIntent, errIntent = pcall(function()
             local sendIntent = Intent(Intent.ACTION_SEND)
-            sendIntent.setType("audio/wav")
+            sendIntent.setType(mime)
             sendIntent.putExtra(Intent.EXTRA_STREAM, shareUri)
             sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             local chooser = Intent.createChooser(sendIntent, "Share Audio via")
@@ -2597,19 +2508,23 @@ end
 -- Download System (With Custom File Name Dialog)
 
 function M.performDownload(customBaseName)
+    M.exportAudio(M.downloadFile, customBaseName)
+end
+
+function M.downloadFile(customBaseName, path, ext, mime)
     if not S.generatedAudioPath then
         M.speakOnly("Please generate audio first.")
         return false
     end
 
-    local sourceFile = File(S.generatedAudioPath)
+    local sourceFile = File(path)
     if not sourceFile.exists() then
         M.speakOnly("Audio file not found.")
         return false
     end
 
     local safeBase = makeSafeFileName(customBaseName)
-    local fileName = safeBase .. ".wav"
+    local fileName = safeBase .. ext
     local success = false
     local lastErr = ""
 
@@ -2618,7 +2533,7 @@ function M.performDownload(customBaseName)
             local input = FileInputStream(sourceFile)
             local values = ContentValues()
             values.put("_display_name", fileName)
-            values.put("mime_type", "audio/x-wav")
+            values.put("mime_type", mime)
             values.put("relative_path", Environment.DIRECTORY_DOWNLOADS)
             local resolver = context.getContentResolver()
             local DownloadsClass = luajava.bindClass("android.provider.MediaStore$Downloads")
@@ -2682,6 +2597,7 @@ function M.showDownloadDialog()
     end
 
     local defaultName = getDefaultDownloadName()
+    local outputExt = M.outputFormat == "M4A" and ".m4a" or ".wav"
     local views = {}
     local layout = {
         LinearLayout,
@@ -2732,7 +2648,7 @@ function M.showDownloadDialog()
     }
 
     local dlDialog = LuaDialog(context)
-    dlDialog.setTitle("Save Audio")
+    dlDialog.setTitle("Save Audio as " .. outputExt:sub(2):upper())
     dlDialog.setView(loadlayout(layout, views))
     dlDialog.setCancelable(true)
 
@@ -3087,6 +3003,8 @@ function M.showSettingsDialog()
         }
     }
 
+    table.insert(layout, 3, {TextView, text = 'Output format', textSize = 14})
+    table.insert(layout, 4, {Spinner, id = 'formatSpin', contentDescription = 'Output format', layout_width = 'fill', layout_height = 'wrap'})
     local settingDialog = LuaDialog(context)
     settingDialog.setTitle("Settings")
     settingDialog.setView(loadlayout(layout, views))
@@ -3119,809 +3037,376 @@ function M.showSettingsDialog()
         settingDialog.dismiss()
     end
 
+    M.bindChoice(views.formatSpin, {'WAV', 'M4A'}, M.outputFormat, function(v)
+        M.outputFormat = v
+        local ed = M.prefs.edit(); ed.putString('output_format', v); ed.commit()
+    end)
     settingDialog.show()
 end
 
--- Main Screen (Single Title + Keyboard Resize Safe + Share + Name Download)
+-- Each primary screen has one window. Tear it down before opening the next.
+function M.closeScreen()
+    local previous = S.screenDialog
+    M.mainDialogRef = nil
+    S.screenDialog = nil
+    S.ui = nil
+    if previous then previous.dismiss() end
+end
+
+function M.screen(title, rows)
+    M.closeScreen()
+    local content = { LinearLayout, orientation = 'vertical', padding = '16dp', layout_width = 'fill', layout_height = 'wrap' }
+    for _, row in ipairs(rows) do table.insert(content, row) end
+    local views = {}
+    local dialog = LuaDialog(context)
+    dialog.setTitle(title)
+    dialog.setCancelable(false)
+    dialog.setView(loadlayout({ ScrollView, layout_width = 'fill', layout_height = 'wrap', content }, views))
+    M.mainDialogRef = dialog
+    S.screenDialog = dialog
+    return views, function() dialog.show() end
+end
+
+local function button(id, text)
+    return { Button, id = id, text = text, layout_width = 'fill', layout_height = 'wrap' }
+end
+local function primary(id, text, color)
+    return { Button, id = id, text = text, textColor = '#FFFFFF', backgroundColor = color, minHeight = '48dp',
+        textSize = 16, layout_width = 'fill', layout_height = 'wrap', layout_marginBottom = '6dp' }
+end
+local function selectBox(id, label)
+    return { Spinner, id = id, contentDescription = label, layout_width = 'fill', layout_height = 'wrap' }
+end
+local function prefixed(name, values)
+    local labels = {}
+    for i, value in ipairs(values) do labels[i] = name .. ': ' .. value end
+    return labels
+end
+local function label(id, text)
+    return { TextView, id = id, text = text, textSize = 16, layout_width = 'fill', layout_height = 'wrap' }
+end
+local function editBox(id, hint, lines)
+    return { EditText, id = id, hint = hint, minLines = lines, gravity = Gravity.TOP, layout_width = 'fill', layout_height = 'wrap' }
+end
+
+function M.bindChoice(view, labels, selected, change, values)
+    local adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, labels)
+    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+    view.setAdapter(adapter)
+    values = values or labels
+    local active = selected
+    for i, v in ipairs(values) do if v == selected then view.setSelection(i - 1) break end end
+    view.onItemSelectedListener = { onItemSelected = function(_, _, pos)
+        local value = values[pos + 1]
+        if value and value ~= active then active = value; change(value) end
+    end }
+end
+
+function M.stopPart()
+    if S.partPlayer then
+        pcall(function() S.partPlayer.release() end)
+        S.partPlayer = nil
+    end
+    S.partPlaying = false
+end
+
+function M.partWav(mode, idx)
+    local file = mode == M.MODE_LIST[1] and M.getSinglePartFile(idx) or M.getBcPartFile(idx)
+    local bytes = file.length()
+    if bytes < 2 then return nil end
+    local path = M.baseStorageDir.getPath() .. '/ready_part.wav'
+    local inp = assert(io.open(file.getPath(), 'rb'))
+    local out = assert(io.open(path, 'wb'))
+    out:write(string.pack('<c4I4c4c4I4I2I2I4I4I2I2c4I4', 'RIFF', bytes + 36, 'WAVE', 'fmt ', 16, 1, 1, 24000, 48000, 2, 16, 'data', bytes))
+    while true do local chunk = inp:read(32768); if not chunk then break end; out:write(chunk) end
+    inp:close(); out:close()
+    return path
+end
+
+function M.renderProgress()
+    local ui = S.ui
+    if not ui then return end
+    if ui.statusText then ui.statusText.setText(S.statusText or '') end
+    if not ui.partSpin then return end
+    local n = S.partsReady or 0
+    if ui.lastPartCount ~= n then
+        local names = {}
+        for i = 1, n do names[i] = 'Part ' .. tostring(i) end
+        if n == 0 then names[1] = 'No parts ready' end
+        local selected = ui.partSpin.getSelectedItemPosition()
+        local adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, names)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        ui.partSpin.setAdapter(adapter)
+        if type(selected) == 'number' and selected >= 0 and selected < n then ui.partSpin.setSelection(selected) end
+        ui.playPart.setEnabled(n > 0)
+        ui.lastPartCount = n
+    end
+    ui.partCount.setText(tostring(n) .. ' of ' .. tostring(S.partsTotal or 0) .. ' parts ready')
+    ui.back.setText(S.isGenerating and 'WORK IN BACKGROUND' or 'BACK TO HOME')
+end
+
+function M.showProgress()
+    S.route = 'progress'
+    local views, show = M.screen('Generating Audio', {
+        label('partCount', ''), label('statusText', ''), selectBox('partSpin', 'Ready parts'),
+        button('playPart', 'PLAY READY PART'), button('pausePart', 'PAUSE OR RESUME PLAYBACK'),
+        button('stopPart', 'STOP PLAYBACK'), button('back', 'WORK IN BACKGROUND')
+    })
+    S.ui = views
+    views.playPart.onClick = function()
+        local pos = views.partSpin.getSelectedItemPosition()
+        if pos < 0 or pos >= (S.partsReady or 0) then return end
+        local ok = pcall(function()
+            M.stopPart()
+            local path = assert(M.partWav(S.jobMode, pos + 1))
+            S.partPlayer = MediaPlayer(); S.partPlayer.setDataSource(path); S.partPlayer.prepare()
+            S.partPlayer.start(); S.partPlaying = true
+        end)
+        if not ok then M.stopPart(); M.speakOnly('This part could not be played.') end
+    end
+    views.pausePart.onClick = function()
+        if not S.partPlayer then return end
+        if S.partPlaying then S.partPlayer.pause() else S.partPlayer.start() end
+        S.partPlaying = not S.partPlaying
+    end
+    views.stopPart.onClick = M.stopPart
+    views.back.onClick = function()
+        M.stopPart(); M.closeScreen()
+        if S.isGenerating then S.route = 'background'; M.speakOnly('Generation continues in background.')
+        else M.showHome() end
+    end
+    M.renderProgress()
+    show()
+end
+
+function M.showResult()
+    if not S.generatedAudioPath then M.showHome(); return end
+    S.route = 'result'
+    M.stopPart()
+    local views, show = M.screen('Audio Ready', {
+        label('statusText', S.statusText), button('playBtn', 'PLAY (' .. tostring(S.currentDurationStr) .. ')'),
+        button('download', 'DOWNLOAD'), button('share', 'SHARE'), button('back', 'BACK TO HOME')
+    })
+    S.ui = views
+    views.playBtn.onClick = M.safe('play', function() M.togglePlayPause(views.playBtn) end)
+    views.download.onClick = M.safe('download', M.showDownloadDialog)
+    views.share.onClick = M.safe('share', M.shareAudio)
+    views.back.onClick = function() M.closeScreen(); M.showHome() end
+    show()
+end
+
+function M.startJob(mode)
+    if S.isGenerating or S.isWritingScript then return end
+    local text = M.trim(M.cfg.userText)
+    if text == '' then M.speakOnly('Write or import text first.'); return end
+    if M.cfg.apiKey == '' then M.speakOnly('Set an API key in Settings first.'); return end
+    M.cfg.mode = mode
+    M.saveSettings()
+    if S.mediaPlayer then pcall(function() S.mediaPlayer.release() end); S.mediaPlayer = nil; S.isPlaying = false end
+    S.partsReady, S.partsTotal, S.jobMode = 0, 0, mode
+    S.statusText, S.percent, S.isGenerating = 'Preparing audio', 0, true
+    M.showProgress()
+    local engine = mode == M.MODE_LIST[1] and M.startSingleSpeakerAudioJob or M.startBroadcastAudioJob
+    M.safe('generate', function() engine(text) end)()
+end
+
+function M.showPromptEditor()
+    S.route = 'prompt'
+    local views, show = M.screen('Custom prompt', { editBox('input', 'Write or paste a custom prompt', 4), button('save', 'SAVE PROMPT'), button('cancel', 'CANCEL') })
+    views.input.setText(M.cfg.customStyle)
+    views.save.onClick = function()
+        local text = M.trim(views.input.getText().toString())
+        M.cfg.customStyle = text
+        M.cfg.singleStyle = text ~= '' and M.CUSTOM_STYLE_NAME or (M.lastPreset or 'Default / Normal')
+        M.saveSettings(); M.showHome()
+    end
+    views.cancel.onClick = M.showHome
+    show()
+end
+
+function M.chooseMusic(name)
+    M.closeScreen()
+    S.route = 'music'
+    local function browse()
+        M.showMusicBrowser(function(path)
+            if path then M.showMusicDialog(M.MUSIC_OWN, path, M.music.volume, function(_, another)
+                if another then browse() else M.showHome() end
+            end) else M.showHome() end
+        end)
+    end
+    if name == 'Off' then M.saveMusic('Off', M.music.path, M.music.volume); M.showHome()
+    elseif name == M.MUSIC_OWN then browse()
+    else M.showMusicDialog(name, M.music.path, M.music.volume, function() M.showHome() end) end
+end
+
+function M.showTwoVoices()
+    local views, show = M.screen('Two speakers', {
+        label('hint', 'Write dialogue with Speaker1: and Speaker2: at the start of each line, or create a script first.'),
+        selectBox('first', 'Speaker 1 voice'), selectBox('second', 'Speaker 2 voice'),
+        selectBox('mood', 'Broadcast mood'), button('start', 'GENERATE'), button('cancel', 'BACK TO HOME')
+    })
+    for _, item in ipairs({ {views.first, M.MALE_VOICES, 'maleVoice'}, {views.second, M.FEMALE_VOICES, 'femaleVoice'}, {views.mood, M.BROADCAST_MOODS, 'bcMood'} }) do
+        local field = item[3]
+        M.bindChoice(item[1], item[2], M.cfg[field], function(value) M.cfg[field] = value; M.saveSettings() end)
+    end
+    views.start.onClick = function() M.startJob(M.MODE_LIST[2]) end
+    views.cancel.onClick = M.showHome
+    show()
+end
+
+function M.showScriptOptions()
+    local views, show = M.screen('Create Script', {
+        selectBox('mode', 'Single speaker or two speakers'), selectBox('duration', 'Script duration'),
+        editBox('minutes', 'Minutes, when Custom Minutes is selected', 1), button('create', 'CREATE SCRIPT'), button('back', 'BACK TO HOME')
+    })
+    views.minutes.setText(M.cfg.customMinutes)
+    M.bindChoice(views.mode, M.MODE_LIST, M.cfg.mode, function(v) M.cfg.mode = v end)
+    M.bindChoice(views.duration, M.DURATION_LIST, M.cfg.duration, function(v) M.cfg.duration = v end)
+    views.create.onClick = function()
+        if M.cfg.apiKey == '' or M.trim(M.cfg.userText) == '' then M.speakOnly('Set an API key and write a topic first.'); return end
+        M.cfg.customMinutes = views.minutes.getText().toString(); M.saveSettings()
+        if S.isWritingScript then return end
+        M.showHome(); if S.ui and S.ui.textInput then S.ui.textInput.setEnabled(false) end
+        M.startCreateScriptJob(M.cfg.userText)
+    end
+    views.back.onClick = M.showHome
+    show()
+end
+
+function M.showHome()
+    M.isUiInitializing = false
+    S.route = 'home'
+    local rows = {
+        editBox('textInput', 'Write or paste your text', 4),
+        { LinearLayout, orientation = 'horizontal', layout_width = 'fill', layout_height = 'wrap',
+            { Button, id = 'paste', text = 'Paste', layout_width = '0dp', layout_weight = 1, layout_height = 'wrap' },
+            { Button, id = 'clear', text = 'Clear', layout_width = '0dp', layout_weight = 1, layout_height = 'wrap' } },
+        button('import', 'OPEN FILE'),
+        selectBox('voice', 'Voice'), selectBox('music', 'Background music'),
+        selectBox('style', 'Prompt'), selectBox('language', 'Language'),
+        primary('single', 'Single Speaker Audio', '#1B5E20'),
+        primary('dual', 'Podcast (2 Speakers)', '#0D47A1')
+    }
+    if M.cfg.singleStyle == M.CUSTOM_STYLE_NAME then rows[#rows+1] = button('editPrompt', 'EDIT CUSTOM PROMPT') end
+    rows[#rows+1] = button('createScriptBtn', 'CREATE SCRIPT')
+    if S.generatedAudioPath then rows[#rows+1] = button('result', 'OPEN FINISHED AUDIO') end
+    rows[#rows+1] = { LinearLayout, orientation = 'horizontal', layout_width = 'fill', layout_height = 'wrap',
+        { Button, id = 'settings', text = 'Settings', layout_width = '0dp', layout_weight = 1, layout_height = 'wrap' },
+        { Button, id = 'exit', text = 'Exit', layout_width = '0dp', layout_weight = 1, layout_height = 'wrap' } }
+    rows[#rows+1] = label('statusText', S.statusText or '')
+    local views, show = M.screen(M.APP_TITLE, rows)
+    S.ui = views
+    views.textInput.setFilters({InputFilter.LengthFilter(M.MAX_CHAR_LIMIT)})
+    views.textInput.setEnabled(not S.isWritingScript)
+    views.textInput.setText(M.cfg.userText)
+    views.textInput.addTextChangedListener({ afterTextChanged = function(s)
+        M.cfg.userText = s.toString(); M.saveDraftText(M.cfg.userText)
+    end })
+    M.bindChoice(views.voice, prefixed('Voice', M.VOICE_LIST), M.cfg.singleVoice, function(v) M.cfg.singleVoice = v; M.saveSettings() end, M.RAW_VOICES)
+    -- The first row announces the saved music; the menu still includes that track for editing.
+    local musicLabels = {'Background music: ' .. M.describeMusic(M.music.name, M.music.path, M.music.volume)}
+    local musicValues = {'current'}
+    for _, name in ipairs(M.MUSIC_LIST) do musicLabels[#musicLabels+1] = name; musicValues[#musicValues+1] = name end
+    M.bindChoice(views.music, musicLabels, 'current', function(v) if v ~= 'current' then M.chooseMusic(v) end end, musicValues)
+    M.bindChoice(views.style, prefixed('Prompt', M.SINGLE_STYLE_LIST), M.cfg.singleStyle, function(v)
+        if v == M.CUSTOM_STYLE_NAME then M.showPromptEditor()
+        else M.lastPreset = v; M.cfg.singleStyle = v; M.saveSettings(); M.showHome() end
+    end, M.SINGLE_STYLE_LIST)
+    M.bindChoice(views.language, prefixed('Language', M.LANGUAGES), M.cfg.lang, function(v) M.cfg.lang = v; M.saveSettings() end, M.LANGUAGES)
+    if views.editPrompt then views.editPrompt.onClick = M.showPromptEditor end
+    views.import.onClick = function()
+        if S.isWritingScript then M.speakOnly('Please wait for the script.'); return end
+        M.openTextImport()
+    end
+    views.single.onClick = function() M.startJob(M.MODE_LIST[1]) end
+    views.dual.onClick = M.showTwoVoices
+    views.createScriptBtn.onClick = M.showScriptOptions
+    if views.result then views.result.onClick = M.showResult end
+    views.settings.onClick = M.showSettingsDialog
+    views.paste.onClick = function()
+        if S.isWritingScript then M.speakOnly('Please wait for the script.'); return end
+        local clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+        local data = clipboard.getPrimaryClip()
+        if not data or data.getItemCount() == 0 then M.speakOnly('No clipboard text.'); return end
+        local text = data.getItemAt(0).getText()
+        if not text then M.speakOnly('No clipboard text.'); return end
+        local typed = tostring(text)
+        local existing = tostring(views.textInput.getText().toString())
+        local length = utf8.len(typed) or 0
+        if length == 0 or (utf8.len(existing) or 0) + length > M.MAX_CHAR_LIMIT then M.speakOnly('The pasted text is too long or unreadable.'); return end
+        views.textInput.append(typed)
+    end
+    views.clear.onClick = function()
+        if S.isWritingScript then M.speakOnly('Please wait for the script.'); return end
+        views.textInput.setText(''); M.cfg.userText = ''; M.saveDraftText(''); M.clearAllResumeData()
+    end
+    views.exit.onClick = function() M.closeScreen(); S.route = 'closed' end
+    show()
+end
 
 function M.showMain()
-    M.isUiInitializing = true
-    M.loadSettings()
+    M.loadSettings(); M.loadMusic(); M.outputFormat = M.prefs.getString("output_format", "WAV")
+    S.showResult = M.showResult
+    if S.isGenerating then M.showProgress()
+    elseif S.route == 'ready' or S.route == 'result' then M.showResult()
+    else M.showHome() end
+end
 
-    local views = {}
-    local mainLayout = {
-        LinearLayout,
-        orientation = "vertical",
-        layout_width = "fill",
-        layout_height = "fill",
-        {
-            ScrollView,
-            layout_width = "fill",
-            layout_height = "0dp",
-            layout_weight = "1",
-            {
-                LinearLayout,
-                orientation = "vertical",
-                padding = "18dp",
-                layout_width = "fill",
-                layout_height = "wrap",
-                {
-                    TextView,
-                    text = M.APP_TITLE,
-                    textSize = 19,
-                    textColor = "#2E7D32",
-                    gravity = "center",
-                    paddingBottom = "12dp",
-                    typeface = Typeface.DEFAULT_BOLD
-                },
-                {
-                    TextView,
-                    text = "Select Mode:",
-                    textSize = 13,
-                    textColor = "#1565C0",
-                    typeface = Typeface.DEFAULT_BOLD,
-                    paddingBottom = "4dp"
-                },
-                {
-                    Spinner,
-                    id = "modeSpin",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    backgroundColor = "#E3F2FD",
-                    layout_marginBottom = "10dp"
-                },
-
-                -- SINGLE SPEAKER OPTIONS
-                {
-                    LinearLayout,
-                    id = "singleOptionsLayout",
-                    orientation = "vertical",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    {
-                        TextView,
-                        text = "Select Voice (30 Voices):",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        Spinner,
-                        id = "singleVoiceSpin",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    },
-                    {
-                        TextView,
-                        text = "Select Mood / Style:",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        TextView,
-                        id = "customPromptView",
-                        text = "",
-                        textSize = 13,
-                        textColor = "#1B5E20",
-                        backgroundColor = "#E8F5E9",
-                        padding = "8dp",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        layout_marginBottom = "6dp",
-                        visibility = View.GONE
-                    },
-                    {
-                        Spinner,
-                        id = "singleStyleSpin",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    }
-                },
-
-                -- 2-HOST BROADCAST OPTIONS
-                {
-                    LinearLayout,
-                    id = "bcOptionsLayout",
-                    orientation = "vertical",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    visibility = View.GONE,
-                    {
-                        TextView,
-                        text = "Speaker 1 Voice (Male):",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        Spinner,
-                        id = "maleSpin",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    },
-                    {
-                        TextView,
-                        text = "Speaker 2 Voice (Female):",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        Spinner,
-                        id = "femaleSpin",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    },
-                    {
-                        TextView,
-                        text = "Select Broadcast Mood (19 Moods):",
-                        textSize = 13,
-                        textColor = "#333333",
-                        paddingBottom = "4dp"
-                    },
-                    {
-                        Spinner,
-                        id = "bcMoodSpin",
-                        layout_width = "fill",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        layout_marginBottom = "10dp"
-                    }
-                },
-
-                -- BACKGROUND MUSIC
-                { TextView, text = "Background Music:", textSize = 13, textColor = "#333333", paddingBottom = "4dp" },
-                { TextView, id = "musicStatus", text = "", textSize = 13, textColor = "#1B5E20", backgroundColor = "#E8F5E9",
-                  padding = "8dp", layout_width = "fill", layout_height = "wrap", layout_marginBottom = "6dp", visibility = View.GONE },
-                { Spinner, id = "musicSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "10dp" },
-
-                -- SHARED OPTIONS (20 Languages + Duration + Custom Minutes)
-                {
-                    TextView,
-                    text = "Select Language (20 Languages):",
-                    textSize = 13,
-                    textColor = "#333333",
-                    paddingBottom = "4dp"
-                },
-                {
-                    Spinner,
-                    id = "langSpin",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    backgroundColor = "#F5F5F5",
-                    layout_marginBottom = "10dp"
-                },
-                {
-                    TextView,
-                    text = "Select Script Duration:",
-                    textSize = 13,
-                    textColor = "#333333",
-                    paddingBottom = "4dp"
-                },
-                {
-                    Spinner,
-                    id = "durationSpin",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    backgroundColor = "#F5F5F5",
-                    layout_marginBottom = "8dp"
-                },
-                {
-                    LinearLayout,
-                    id = "customMinLayout",
-                    orientation = "horizontal",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    gravity = "center_vertical",
-                    visibility = View.GONE,
-                    layout_marginBottom = "10dp",
-                    {
-                        TextView,
-                        text = "Custom Minutes (1-60): ",
-                        textSize = 13,
-                        textColor = "#333333"
-                    },
-                    {
-                        EditText,
-                        id = "customMinInput",
-                        hint = "e.g. 3",
-                        layout_width = "0dp",
-                        layout_weight = "1",
-                        layout_height = "wrap",
-                        backgroundColor = "#F5F5F5",
-                        padding = "8dp",
-                        textSize = 14,
-                        singleLine = true
-                    }
-                },
-
-                -- SHARED TOPIC / SCRIPT INPUT
-                {
-                    EditText,
-                    id = "textInput",
-                    hint = "Enter topic to CREATE SCRIPT, or paste text/script to GENERATE AUDIO...",
-                    layout_width = "fill",
-                    layout_height = "150dp",
-                    backgroundColor = "#F5F5F5",
-                    padding = "12dp",
-                    gravity = Gravity.TOP,
-                    textSize = 14,
-                    layout_marginBottom = "6dp"
-                },
-                {
-                    LinearLayout,
-                    orientation = "horizontal",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    gravity = "center_vertical",
-                    layout_marginBottom = "6dp",
-                    {
-                        Button,
-                        id = "clearTextBtn",
-                        text = "CLEAR TEXT",
-                        layout_width = "wrap",
-                        layout_height = "wrap",
-                        backgroundColor = "#78909C",
-                        textColor = "#FFFFFF",
-                        textSize = 11,
-                        paddingLeft = "12dp",
-                        paddingRight = "12dp",
-                        paddingTop = "6dp",
-                        paddingBottom = "6dp"
-                    },
-                    {
-                        TextView,
-                        id = "charCounter",
-                        text = "0 / " .. M.MAX_CHAR_LIMIT,
-                        layout_width = "0dp",
-                        layout_weight = "1",
-                        textSize = 12,
-                        textColor = "#888888",
-                        gravity = "right"
-                    }
-                }
-            }
-        },
-
-        -- FIXED BOTTOM CONTROLS (Always visible even when keyboard opens)
-        {
-            LinearLayout,
-            orientation = "vertical",
-            layout_width = "fill",
-            layout_height = "wrap",
-            paddingLeft = "18dp",
-            paddingRight = "18dp",
-            paddingTop = "8dp",
-            paddingBottom = "18dp",
-            {
-                TextView,
-                id = "statusText",
-                text = "[0%] Status: Ready",
-                layout_width = "fill",
-                layout_height = "wrap",
-                textSize = 13,
-                textColor = "#1565C0",
-                paddingBottom = "6dp",
-                typeface = Typeface.DEFAULT_BOLD
-            },
-            {
-                Button,
-                id = "createScriptBtn",
-                text = "CREATE SCRIPT",
-                layout_width = "fill",
-                layout_height = "wrap",
-                backgroundColor = "#6A1B9A",
-                textColor = "#FFFFFF",
-                padding = "11dp",
-                textSize = 14,
-                layout_marginBottom = "6dp"
-            },
-            {
-                Button,
-                id = "generateBtn",
-                text = "GENERATE AUDIO",
-                layout_width = "fill",
-                layout_height = "wrap",
-                backgroundColor = "#2196F3",
-                textColor = "#FFFFFF",
-                padding = "11dp",
-                textSize = 14,
-                layout_marginBottom = "6dp"
-            },
-            {
-                LinearLayout,
-                id = "resultLayout",
-                orientation = "vertical",
-                layout_width = "fill",
-                layout_height = "wrap",
-                visibility = View.GONE,
-                layout_marginBottom = "6dp",
-                {
-                    TextView,
-                    id = "durationLabel",
-                    text = "Audio Length: 0 min 00 sec",
-                    textSize = 14,
-                    textColor = "#1B5E20",
-                    gravity = "center",
-                    paddingBottom = "4dp",
-                    typeface = Typeface.DEFAULT_BOLD
-                },
-                {
-                    LinearLayout,
-                    orientation = "horizontal",
-                    layout_width = "fill",
-                    layout_height = "wrap",
-                    {
-                        Button,
-                        id = "playBtnID",
-                        text = "PLAY",
-                        layout_width = "0dp",
-                        layout_weight = "1.2",
-                        backgroundColor = "#4CAF50",
-                        textColor = "#FFFFFF",
-                        padding = "10dp",
-                        layout_marginRight = "4dp",
-                        enabled = false
-                    },
-                    {
-                        Button,
-                        id = "shareBtn",
-                        text = "SHARE",
-                        layout_width = "0dp",
-                        layout_weight = "0.9",
-                        backgroundColor = "#0288D1",
-                        textColor = "#FFFFFF",
-                        padding = "10dp",
-                        layout_marginRight = "4dp"
-                    },
-                    {
-                        Button,
-                        id = "downloadBtn",
-                        text = "DOWNLOAD",
-                        layout_width = "0dp",
-                        layout_weight = "1",
-                        backgroundColor = "#FF9800",
-                        textColor = "#FFFFFF",
-                        padding = "10dp"
-                    }
-                }
-            },
-            {
-                LinearLayout,
-                orientation = "horizontal",
-                layout_width = "fill",
-                layout_height = "wrap",
-                {
-                    Button,
-                    id = "settingBtn",
-                    text = "SETTING",
-                    layout_width = "0dp",
-                    layout_weight = "1",
-                    backgroundColor = "#607D8B",
-                    textColor = "#FFFFFF",
-                    padding = "10dp",
-                    layout_marginRight = "5dp"
-                },
-                {
-                    Button,
-                    id = "exitBtn",
-                    text = "EXIT",
-                    layout_width = "0dp",
-                    layout_weight = "1",
-                    backgroundColor = "#D32F2F",
-                    textColor = "#FFFFFF",
-                    padding = "10dp",
-                    layout_marginLeft = "5dp"
-                }
-            }
-        }
-    }
-
-    local mainDialog = LuaDialog(context)
-    M.mainDialogRef = mainDialog
-    mainDialog.setCancelable(false)
-    mainDialog.setView(loadlayout(mainLayout, views))
-
-    pcall(function()
-        local win = mainDialog.getWindow()
-        if win then
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        end
-    end)
-
-    S.ui = {
-        statusText = views.statusText,
-        createScriptBtn = views.createScriptBtn,
-        generateBtn = views.generateBtn,
-        resultLayout = views.resultLayout,
-        durationLabel = views.durationLabel,
-        playBtn = views.playBtnID,
-        textInput = views.textInput,
-        charCounter = views.charCounter
-    }
-
-    local function applyModeVisibility()
-        local isSingle = (M.cfg.mode == M.MODE_LIST[1])
-        views.singleOptionsLayout.setVisibility(isSingle and View.VISIBLE or View.GONE)
-        views.bcOptionsLayout.setVisibility(isSingle and View.GONE or View.VISIBLE)
-    end
-
-    local function applyCustomMinVisibility()
-        local isCustom = (M.cfg.duration == "Custom Minutes")
-        views.customMinLayout.setVisibility(isCustom and View.VISIBLE or View.GONE)
-    end
-
-    pcall(function()
-        views.textInput.setFilters({InputFilter.LengthFilter(M.MAX_CHAR_LIMIT)})
-        views.customMinInput.setInputType(InputType.TYPE_CLASS_NUMBER)
-    end)
-
-    views.customMinInput.setText(M.cfg.customMinutes)
-    views.customMinInput.addTextChangedListener({
-        afterTextChanged = function(editable)
-            if M.isUiInitializing then return end
-            pcall(function()
-                M.cfg.customMinutes = M.trim(editable.toString())
-                M.saveSettings()
-            end)
-        end
+-- Uses one window and one list; selecting a folder replaces the list contents.
+function M.openLocalBrowser(title, done, filter)
+    local root = tostring(Environment.getExternalStorageDirectory().getPath())
+    local dir = filter and M.prefs.getString('music_folder', root) or root
+    if dir ~= root and (dir:sub(1, #root + 1) ~= root .. '/' or not File(dir).exists()) then dir = root end
+    local views, show = M.screen(title, {
+        { ListView, id = 'entries', contentDescription = 'Folders and files', layout_width = 'fill', layout_height = '320dp' },
+        label('location', ''), button('cancel', 'CANCEL')
     })
-
-    if M.cfg.userText ~= nil and M.cfg.userText ~= "" then
-        views.textInput.setText(M.cfg.userText)
-        views.charCounter.setText(tostring(views.textInput.getText().length()) .. " / " .. M.MAX_CHAR_LIMIT)
-    end
-
-    views.statusText.setText("[" .. tostring(S.percent) .. "%] " .. S.statusText)
-    M.refreshActionButtons()
-    if not S.isGenerating and S.generatedAudioPath and File(S.generatedAudioPath).exists() then
-        views.resultLayout.setVisibility(View.VISIBLE)
-        views.durationLabel.setText("Audio Length: " .. S.currentDurationStr)
-        views.playBtnID.setEnabled(true)
-        views.playBtnID.setText((S.isPlaying and "PAUSE (" or "PLAY (") .. S.currentDurationStr .. ")")
-    end
-
-    views.textInput.addTextChangedListener({
-        afterTextChanged = function(editable)
-            if M.isUiInitializing then return end
-            pcall(function()
-                local newTxt = editable.toString()
-                if newTxt ~= M.cfg.userText then
-                    M.cfg.userText = newTxt
-                    M.saveDraftText(newTxt)
-                end
-                views.charCounter.setText(tostring(editable.length()) .. " / " .. M.MAX_CHAR_LIMIT)
-                M.refreshActionButtons()
-            end)
-        end
-    })
-
-    views.clearTextBtn.onClick = M.safe("clear", function()
-        if S.isGenerating or S.isWritingScript then
-            M.speakOnly("Please wait for the current task to finish.")
-            return
-        end
-        M.cfg.userText = ""
-        M.saveDraftText("")
-        M.clearAllResumeData()
-        M.deleteOldAudioFile()
-        views.textInput.setText("")
-        views.charCounter.setText("0 / " .. M.MAX_CHAR_LIMIT)
-        views.resultLayout.setVisibility(View.GONE)
-        M.refreshActionButtons()
-        M.updateProgress(0, "Status: Ready", true)
-    end)
-
-    local function bindSpinner(spin, displayList, valueList, currentVal, onChange)
-        local adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, displayList)
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spin.setAdapter(adapter)
-        local vals = valueList or displayList
-        for i, v in ipairs(vals) do
-            if v == currentVal then spin.setSelection(i - 1) break end
-        end
-        spin.onItemSelectedListener = {
-            onItemSelected = function(p, v, pos)
-                if not M.isUiInitializing and vals[pos + 1] then
-                    onChange(vals[pos + 1])
-                    M.saveSettings()
-                    M.refreshActionButtons()
+    local entries = {}
+    local function openFolder()
+        local list = File(dir).listFiles()
+        local folders, files = {}, {}
+        if list then
+            for i = 0, #list - 1 do
+                local f = list[i]
+                local name = tostring(f.getName())
+                if name:sub(1,1) ~= '.' then
+                    if f.isDirectory() then folders[#folders+1] = name
+                    elseif not filter or filter(name) then files[#files+1] = name end
                 end
             end
-        }
+        end
+        table.sort(folders); table.sort(files)
+        entries = {}
+        local names = {}
+        local function row(kind, name, spoken)
+            entries[#entries+1] = {kind, name}; names[#names+1] = spoken or name
+        end
+        if dir ~= root then row('back', '', 'Back to previous folder') end
+        for _, name in ipairs(folders) do row('folder', name, 'Folder: ' .. name) end
+        for _, name in ipairs(files) do row('file', name) end
+        if #names == 0 then row('empty', '', 'No accessible files or folders') end
+        views.entries.setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, names))
+        views.location.setText(dir)
     end
-
-    bindSpinner(views.modeSpin, M.MODE_LIST, nil, M.cfg.mode, function(v)
-        M.cfg.mode = v
-        applyModeVisibility()
-    end)
-    bindSpinner(views.singleVoiceSpin, M.VOICE_LIST, M.RAW_VOICES, M.cfg.singleVoice, function(v) M.cfg.singleVoice = v end)
-    local function selectStyle(name)
-        for i, v in ipairs(M.SINGLE_STYLE_LIST) do
-            if v == name then views.singleStyleSpin.setSelection(i - 1) break end
+    views.entries.onItemClickListener = { onItemClick = function(_, _, pos)
+        local entry = entries[pos + 1]
+        if not entry then return end
+        if entry[1] == 'file' then
+            if filter then local ed = M.prefs.edit(); ed.putString('music_folder', dir); ed.commit() end
+            local path = dir .. '/' .. entry[2]; M.closeScreen(); done(path); return
         end
-    end
+        if entry[1] == 'back' then dir = dir:match('^(.*)/[^/]+$') or root
+        elseif entry[1] == 'folder' then dir = dir .. '/' .. entry[2]
+        else return end
+        openFolder()
+        M.speakOnly('Folder: ' .. (dir:match('([^/]+)$') or dir))
+    end }
+    views.cancel.onClick = function() M.closeScreen(); done(nil) end
+    openFolder(); show()
+end
 
-    local function refreshCustomLabel()
-        local line = M.getCustomStyle()
-        if line ~= "" then
-            views.customPromptView.setText("Custom prompt (tap to edit): " .. line)
-            views.customPromptView.setVisibility(View.VISIBLE)
-        else
-            views.customPromptView.setText("")
-            views.customPromptView.setVisibility(View.GONE)
-        end
-    end
-
-    local customDialogOpen = false
-    local lastDropdownStyle = "Default / Normal"
-    if M.cfg.singleStyle ~= M.CUSTOM_STYLE_NAME then lastDropdownStyle = M.cfg.singleStyle end
-
-    local function showCustomPromptDialog()
-        if customDialogOpen then return end
-        customDialogOpen = true
-        local dv = {}
-        local layout = {
-            LinearLayout,
-            orientation = "vertical",
-            padding = "18dp",
-            layout_width = "fill",
-            layout_height = "wrap",
-            {
-                EditText,
-                id = "promptInput",
-                hint = "Write or paste your custom prompt...",
-                layout_width = "fill",
-                layout_height = "wrap",
-                minLines = 4,
-                maxLines = 10,
-                gravity = Gravity.TOP,
-                backgroundColor = "#F5F5F5",
-                padding = "10dp",
-                textSize = 14,
-                layout_marginBottom = "10dp"
-            },
-            {
-                Button,
-                id = "savePromptBtn",
-                text = "SAVE",
-                layout_width = "fill",
-                layout_height = "wrap",
-                backgroundColor = "#2E7D32",
-                textColor = "#FFFFFF",
-                padding = "12dp",
-                layout_marginBottom = "8dp"
-            },
-            {
-                Button,
-                id = "cancelPromptBtn",
-                text = "CANCEL",
-                layout_width = "fill",
-                layout_height = "wrap",
-                backgroundColor = "#9E9E9E",
-                textColor = "#FFFFFF",
-                padding = "12dp"
-            }
-        }
-        local dlg = LuaDialog(context)
-        dlg.setTitle("Custom prompt")
-        dlg.setView(loadlayout(layout, dv))
-        dlg.setCancelable(false)
-        dv.promptInput.setText(M.cfg.customStyle)
-
-        local function close()
-            customDialogOpen = false
-            dlg.dismiss()
-            selectStyle(M.cfg.singleStyle)
-            refreshCustomLabel()
-            M.refreshActionButtons()
-        end
-
-        dv.savePromptBtn.onClick = M.safe("savePrompt", function()
-            local line = M.trim(dv.promptInput.getText().toString())
-            M.cfg.customStyle = line
-            if line ~= "" then
-                M.cfg.singleStyle = M.CUSTOM_STYLE_NAME
-                M.speakOnly("Custom prompt saved.")
-            else
-                M.cfg.singleStyle = lastDropdownStyle
-                M.speakOnly("Custom prompt cleared.")
-            end
-            M.saveSettings()
-            close()
-        end)
-        dv.cancelPromptBtn.onClick = M.safe("cancelPrompt", close)
-        dlg.show()
-    end
-
-    bindSpinner(views.singleStyleSpin, M.SINGLE_STYLE_LIST, nil, M.cfg.singleStyle, function(v)
-        if v == M.CUSTOM_STYLE_NAME then
-            if M.cfg.singleStyle ~= M.CUSTOM_STYLE_NAME then showCustomPromptDialog() end
-        else
-            M.cfg.singleStyle = v
-            lastDropdownStyle = v
-        end
-        refreshCustomLabel()
-    end)
-    views.customPromptView.onClick = M.safe("editPrompt", showCustomPromptDialog)
-    refreshCustomLabel()
-    bindSpinner(views.maleSpin, M.MALE_VOICES, nil, M.cfg.maleVoice, function(v) M.cfg.maleVoice = v end)
-    bindSpinner(views.femaleSpin, M.FEMALE_VOICES, nil, M.cfg.femaleVoice, function(v) M.cfg.femaleVoice = v end)
-    bindSpinner(views.bcMoodSpin, M.BROADCAST_MOODS, nil, M.cfg.bcMood, function(v) M.cfg.bcMood = v end)
-    bindSpinner(views.langSpin, M.LANGUAGES, nil, M.cfg.lang, function(v) M.cfg.lang = v end)
-    bindSpinner(views.durationSpin, M.DURATION_LIST, nil, M.cfg.duration, function(v)
-        M.cfg.duration = v
-        applyCustomMinVisibility()
-    end)
-
-    applyModeVisibility()
-    applyCustomMinVisibility()
-
-    -- Background music: picking a track opens its dialog; only SAVE MUSIC changes it
-    M.loadMusic()
-    local musicBusy = false
-
-    local function refreshMusic()
-        if M.music.name == "Off" then
-            views.musicStatus.setText("")
-            views.musicStatus.setVisibility(View.GONE)
-        else
-            local label = M.music.name
-            if label == M.MUSIC_OWN then label = tostring(M.music.path):match("([^/]+)$") or label end
-            views.musicStatus.setText("Music: " .. label .. " (tap to change)")
-            views.musicStatus.setVisibility(View.VISIBLE)
-        end
-    end
-
-    local function selectSaved()
-        for i, v in ipairs(M.MUSIC_LIST) do
-            if v == M.music.name then views.musicSpin.setSelection(i - 1) break end
-        end
-    end
-
-    local function finish()
-        musicBusy = false
-        selectSaved()
-        refreshMusic()
-        M.refreshActionButtons()
-    end
-
-    local openMusic
-    local function browse()
-        musicBusy = true
-        M.showMusicBrowser(function(path)
-            if path then openMusic(M.MUSIC_OWN, path) else finish() end
-        end)
-    end
-    openMusic = function(name, path)
-        musicBusy = true
-        M.showMusicDialog(name, path, M.music.volume, function(saved, another)
-            if another then browse() else finish() end
-        end)
-    end
-
-    bindSpinner(views.musicSpin, M.MUSIC_LIST, nil, M.music.name, function(v)
-        if musicBusy or v == M.music.name then return end
-        if v == "Off" then
-            M.saveMusic("Off", M.music.path, M.music.volume)
-            M.speakOnly("Music off.")
-            refreshMusic()
-        elseif v == M.MUSIC_OWN then
-            M.safe("browseMusic", browse)()
-        else
-            M.safe("musicDialog", openMusic)(v, M.music.path)
-        end
-    end)
-    views.musicStatus.onClick = M.safe("editMusic", function()
-        if not musicBusy and M.music.name ~= "Off" then openMusic(M.music.name, M.music.path) end
-    end)
-    refreshMusic()
-
-    views.playBtnID.onClick = M.safe("play", function()
-        M.togglePlayPause(views.playBtnID)
-    end)
-
-    views.shareBtn.onClick = M.safe("share", function()
-        M.shareAudio()
-    end)
-
-    views.downloadBtn.onClick = M.safe("download", function()
-        M.showDownloadDialog()
-    end)
-
-    -- BUTTON 1: CREATE SCRIPT ONLY
-    views.createScriptBtn.onClick = M.safe("createScript", function()
-        if S.isWritingScript or S.isGenerating then
-            M.speakOnly("A task is already running, " .. tostring(S.percent) .. " percent done.")
-            return
-        end
-
-        local currentText = M.trim(views.textInput.getText().toString())
-        if currentText == "" then
-            M.speakOnly("Please enter a topic or instructions first.")
-            return
-        end
-
-        if M.cfg.apiKey == "" then
-            M.speakOnly("API key is not set. Please set it in Settings.")
-            return
-        end
-
-        M.cfg.userText = currentText
-        M.saveDraftText(currentText)
-        M.startCreateScriptJob(currentText)
-    end)
-
-    -- BUTTON 2: GENERATE AUDIO
-    views.generateBtn.onClick = M.safe("generateAudio", function()
-        if S.isGenerating or S.isWritingScript then
-            M.speakOnly("A task is already running, " .. tostring(S.percent) .. " percent done.")
-            return
-        end
-
-        local currentText = M.trim(views.textInput.getText().toString())
-        if currentText == "" then
-            M.speakOnly("Please enter text or create a script first.")
-            return
-        end
-
-        if M.cfg.apiKey == "" then
-            M.speakOnly("API key is not set. Please set it in Settings.")
-            return
-        end
-
-        M.cfg.userText = currentText
-        M.saveDraftText(currentText)
-
-        if S.mediaPlayer ~= nil then
-            pcall(function()
-                if S.isPlaying then S.mediaPlayer.stop() end
-                S.mediaPlayer.release()
-            end)
-            S.mediaPlayer = nil
-            S.isPlaying = false
-        end
-
-        M.deleteOldAudioFile()
-        views.playBtnID.setEnabled(false)
-        views.playBtnID.setText("PLAY")
-        views.resultLayout.setVisibility(View.GONE)
-
-        if M.cfg.mode == M.MODE_LIST[1] then
-            M.startSingleSpeakerAudioJob(currentText)
-        else
-            M.startBroadcastAudioJob(currentText)
-        end
-    end)
-
-    views.settingBtn.onClick = M.safe("setting", function()
-        M.showSettingsDialog()
-    end)
-
-    views.exitBtn.onClick = function()
-        pcall(function() M.saveDraftText(views.textInput.getText().toString()) end)
-        S.ui = nil
-        M.mainDialogRef = nil
-        if S.isGenerating or S.isWritingScript then
-            M.speakOnly("Continuing in background. Re-open anytime to check progress.")
-        end
-        mainDialog.dismiss()
-    end
-
-    mainDialog.show()
-    M.delay(300, function()
-        M.isUiInitializing = false
-        M.refreshActionButtons()
-    end)
+function M.showMusicBrowser(done)
+    M.openLocalBrowser('Choose your own music', done, M.isAudioName)
 end
 
 -- Entry Point
