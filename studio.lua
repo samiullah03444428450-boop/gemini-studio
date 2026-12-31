@@ -58,8 +58,6 @@ local M = {}
 
 M.APP_TITLE = "Gemini Audio & Broadcast Studio"
 M.CREATOR_NAME = "Mohammed Usman"
-M.WHATSAPP_LOCAL = "03261421100"
-M.WHATSAPP_INTL = "923261421100"
 M.MAX_CHAR_LIMIT = 25000
 M.TARGET_CHARS_PER_PART = 2900
 M.PAUSE_DURATION_MS = 420
@@ -251,7 +249,7 @@ M.USER_GUIDE_TEXT = table.concat({
     "- Tap PLAY / PAUSE to listen with full duration display.",
     "- Tap SHARE to send your generated audio directly to WhatsApp, Telegram, or any app via Android's share menu.",
     "- Tap DOWNLOAD to save the WAV file to your Downloads folder. Downloading automatically clears the text box and any old error logs.",
-    "- If you ever encounter a technical issue, open SETTING -> REPORT ISSUE to copy or send the error log directly on WhatsApp for support."
+    "- If you ever encounter a technical issue, open SETTING -> REPORT ISSUE to copy the error log."
 }, "\n")
 
 -- Preferences & Storage Paths
@@ -273,6 +271,7 @@ M.cfg = {
     lang = "English (USA)",
     duration = "1 Minute",
     customMinutes = "3",
+    customStyle = "",
     model = M.DEFAULT_MODEL,
     apiKey = "",
     userText = ""
@@ -339,6 +338,11 @@ function M.hashText(s)
         h = ((h * 33) + string.byte(s, i)) & 0xFFFFFFFF
     end
     return tostring(h)
+end
+
+-- The pasted style line as one clean line ("" means use the dropdown style)
+function M.getCustomStyle()
+    return M.trim((tostring(M.cfg.customStyle or ""):gsub("[\r\n]+", " ")))
 end
 
 function M.getEffectiveMinutes()
@@ -445,6 +449,7 @@ function M.saveSettings()
     ed.putString("lang", M.cfg.lang)
     ed.putString("duration", M.cfg.duration)
     ed.putString("custom_minutes", M.cfg.customMinutes)
+    ed.putString("custom_style", M.cfg.customStyle)
     ed.putString("model", M.cfg.model)
     ed.putString("apikey", M.cfg.apiKey)
     ed.commit()
@@ -466,6 +471,7 @@ function M.loadSettings()
     M.cfg.lang = M.prefs.getString("lang", M.LANGUAGES[1])
     M.cfg.duration = M.prefs.getString("duration", "1 Minute")
     M.cfg.customMinutes = M.prefs.getString("custom_minutes", "3")
+    M.cfg.customStyle = M.prefs.getString("custom_style", "")
     M.cfg.model = M.prefs.getString("model", M.DEFAULT_MODEL)
     M.cfg.apiKey = M.sanitizeKey(M.prefs.getString("apikey", ""))
     M.cfg.userText = M.prefs.getString("draft_text", "")
@@ -778,11 +784,14 @@ function M.getBcPartFile(idx)
 end
 
 function M.makeSingleJobTag(txt)
-    return table.concat({
+    local custom = M.getCustomStyle()
+    local tag = table.concat({
         "S3", tostring(M.cfg.singleVoice), tostring(M.cfg.singleStyle),
         tostring(M.cfg.lang), tostring(M.cfg.model),
         tostring(#txt), M.hashText(txt)
     }, "|")
+    if custom ~= "" then tag = tag .. "|" .. M.hashText(custom) end
+    return tag
 end
 
 function M.makeBcJobTag(txt)
@@ -1275,6 +1284,7 @@ function M.startSingleSpeakerAudioJob(inputText)
     local activeJobText = inputText
     local voice = M.cfg.singleVoice
     local style = M.cfg.singleStyle
+    local customStyle = M.getCustomStyle()
     local lang = M.cfg.lang
     local apikey = M.cfg.apiKey
     local primaryModel = M.cfg.model
@@ -1352,6 +1362,8 @@ function M.startSingleSpeakerAudioJob(inputText)
                 or "consistent studio speaker (" .. voice .. ") maintaining identical vocal pitch, volume, and speaking speed throughout"
 
             local stylePrompt = baseStyle .. ", language: " .. lang .. ", " .. continuityNote
+            -- A pasted custom style line is sent exactly as written, on every part
+            if customStyle ~= "" then stylePrompt = customStyle end
 
             local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. curModel .. ":generateContent?key=" .. apikey
             local partObj = { text = chunks[partIdx] }
@@ -1943,7 +1955,7 @@ function M.showDownloadDialog()
     M.speakOnly("File ka name likhein ya Save daba kar default name se save karein.")
 end
 
--- Dialog: Report Issue (Copy, Send on WhatsApp, Clear Log)
+-- Dialog: Report Issue (Copy, Clear Log)
 
 function M.showReportIssueDialog()
     local views = {}
@@ -1979,17 +1991,6 @@ function M.showReportIssueDialog()
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#0277BD",
-            textColor = "#FFFFFF",
-            padding = "11dp",
-            layout_marginBottom = "8dp"
-        },
-        {
-            Button,
-            id = "sendWaRepBtn",
-            text = "SEND ON WHATSAPP",
-            layout_width = "fill",
-            layout_height = "wrap",
-            backgroundColor = "#2E7D32",
             textColor = "#FFFFFF",
             padding = "11dp",
             layout_marginBottom = "8dp"
@@ -2033,20 +2034,6 @@ function M.showReportIssueDialog()
         M.speakOnly("Issue report copied to clipboard.")
     end)
 
-    views.sendWaRepBtn.onClick = M.safe("sendWaReport", function()
-        local cur = M.getIssueReport()
-        if cur == "" then
-            M.speakOnly("No error report to send.")
-            return
-        end
-        local msg = M.APP_TITLE .. " Issue Report:\n" .. string.sub(cur, -1500)
-        local encoded = Uri.encode(msg)
-        local intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" .. M.WHATSAPP_INTL .. "?text=" .. encoded))
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        M.speakOnly("Opening WhatsApp to send report.")
-    end)
-
     views.clearRepBtn.onClick = M.safe("clearReport", function()
         M.clearIssueReport()
         views.reportTv.setText("No errors or issues recorded yet. Everything is working smoothly.")
@@ -2087,35 +2074,6 @@ function M.showAboutDialog()
             paddingBottom = "6dp"
         },
         {
-            TextView,
-            text = "WhatsApp: " .. M.WHATSAPP_LOCAL,
-            textSize = 15,
-            textColor = "#1565C0",
-            paddingBottom = "16dp"
-        },
-        {
-            Button,
-            id = "copyWaBtn",
-            text = "COPY WHATSAPP",
-            layout_width = "fill",
-            layout_height = "wrap",
-            backgroundColor = "#0277BD",
-            textColor = "#FFFFFF",
-            padding = "12dp",
-            layout_marginBottom = "10dp"
-        },
-        {
-            Button,
-            id = "contactWaBtn",
-            text = "CONTACT WHATSAPP",
-            layout_width = "fill",
-            layout_height = "wrap",
-            backgroundColor = "#2E7D32",
-            textColor = "#FFFFFF",
-            padding = "12dp",
-            layout_marginBottom = "10dp"
-        },
-        {
             Button,
             id = "backBtn",
             text = "GO BACK",
@@ -2128,22 +2086,9 @@ function M.showAboutDialog()
     }
 
     local aboutDialog = LuaDialog(context)
-    aboutDialog.setTitle("About & Support")
+    aboutDialog.setTitle("About")
     aboutDialog.setView(loadlayout(layout, views))
     aboutDialog.setCancelable(true)
-
-    views.copyWaBtn.onClick = M.safe("copyWa", function()
-        local cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-        cm.setPrimaryClip(ClipData.newPlainText("WhatsApp", M.WHATSAPP_LOCAL))
-        M.speakOnly("WhatsApp number " .. M.WHATSAPP_LOCAL .. " copied.")
-    end)
-
-    views.contactWaBtn.onClick = M.safe("contactWa", function()
-        local intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" .. M.WHATSAPP_INTL))
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        M.speakOnly("Opening WhatsApp chat.")
-    end)
 
     views.backBtn.onClick = function()
         aboutDialog.dismiss()
@@ -2369,7 +2314,7 @@ function M.showSettingsDialog()
         {
             Button,
             id = "aboutBtn",
-            text = "ABOUT & SUPPORT",
+            text = "ABOUT",
             layout_width = "fill",
             layout_height = "wrap",
             backgroundColor = "#5E35B1",
@@ -2509,6 +2454,27 @@ function M.showMain()
                         layout_width = "fill",
                         layout_height = "wrap",
                         backgroundColor = "#F5F5F5",
+                        layout_marginBottom = "10dp"
+                    },
+                    {
+                        TextView,
+                        text = "Custom Style Line (optional, replaces the style above):",
+                        textSize = 13,
+                        textColor = "#333333",
+                        paddingBottom = "4dp"
+                    },
+                    {
+                        EditText,
+                        id = "customStyleInput",
+                        hint = "Paste your own style line, or leave empty",
+                        layout_width = "fill",
+                        layout_height = "wrap",
+                        minLines = 2,
+                        maxLines = 6,
+                        gravity = Gravity.TOP,
+                        backgroundColor = "#F5F5F5",
+                        padding = "10dp",
+                        textSize = 14,
                         layout_marginBottom = "10dp"
                     }
                 },
@@ -2848,6 +2814,18 @@ function M.showMain()
         views.textInput.setFilters({InputFilter.LengthFilter(M.MAX_CHAR_LIMIT)})
         views.customMinInput.setInputType(InputType.TYPE_CLASS_NUMBER)
     end)
+
+    views.customStyleInput.setText(M.cfg.customStyle)
+    views.customStyleInput.addTextChangedListener({
+        afterTextChanged = function(editable)
+            if M.isUiInitializing then return end
+            pcall(function()
+                M.cfg.customStyle = editable.toString()
+                M.saveSettings()
+                M.refreshActionButtons()
+            end)
+        end
+    })
 
     views.customMinInput.setText(M.cfg.customMinutes)
     views.customMinInput.addTextChangedListener({
