@@ -249,8 +249,9 @@ M.USER_GUIDE_TEXT = table.concat({
     "- If a network or server error occurs mid-way, all completed parts are saved automatically. Tap RESUME AUDIO to continue from the exact unfinished part.",
     "",
     "BACKGROUND MUSIC:",
-    "- Pick Off, a built-in track, or Choose your own music. Pick the volume, then tap SAVE MUSIC. It stays until you change it.",
-    "- In the folder list, tap a folder to open it and tap a music file to hear it, then tap USE THIS FILE.",
+    "- Pick a track in the list. A box opens with PLAY SAMPLE, volume and SAVE MUSIC. It stays until you change it. Pick Off to turn music off.",
+    "- Tap the music name above the list to change its volume. Short music repeats automatically.",
+    "- In the folder list, tap a folder to open it and tap a music file to hear it, then tap USE THIS FILE, then save it.",
     "- To change music on audio already made: save the new music, then tap MERGE SAVED. No API use. This works until you download or clear.",
     "",
     "6. PLAY, SHARE, DOWNLOAD & REPORT ISSUE:",
@@ -1034,8 +1035,18 @@ end
 
 -- Background Music (mixed on the phone, no extra API use)
 
-M.MUSIC_LIST = { "Off", "Soft Pad (calm)", "Gentle Bells", "Deep Tension", "Choose your own music" }
-M.MUSIC_OWN = M.MUSIC_LIST[5]
+M.TRACK = {
+    headlines = "News Headlines", desk = "News Desk (soft news)",
+    pad = "Soft Pad (calm)", bells = "Gentle Bells", harp = "Morning Harp (calm)",
+    strings = "Warm Strings (story)", horizon = "Wide Horizon (documentary)",
+    bounce = "Bright Bounce (happy)", tension = "Deep Tension", clock = "Ticking Clock (suspense)"
+}
+local T = M.TRACK
+M.MUSIC_LIST = { "Off", T.headlines, T.desk, T.pad, T.bells, T.harp, T.strings, T.horizon,
+    T.bounce, T.tension, T.clock, "Choose your own music" }
+M.MUSIC_OWN = M.MUSIC_LIST[#M.MUSIC_LIST]
+-- Loudness of Play Sample for each volume choice
+M.PREVIEW_LEVEL = { Low = 0.25, Medium = 0.5, High = 1.0 }
 M.VOLUME_LIST = { "Low", "Medium", "High" }
 -- Average loudness the music is set to under the voice (16-bit scale)
 M.VOLUME_RMS = { Low = 300, Medium = 650, High = 1200 }
@@ -1090,56 +1101,159 @@ function M.runSteps(step, done)
     M.delay(3, tick)
 end
 
--- Built-in tracks are generated here: original tones, nothing downloaded, no license needed
+-- Built-in tracks are generated here: original tones, nothing downloaded, no license needed.
+-- Every note that runs past the end wraps round to the start, so each track repeats without a seam.
 function M.makeBuiltInTrack(name, done)
     local rate, secs = M.MUSIC_RATE, 12
     local total = rate * secs
-    local path = M.musicDir() .. "/builtin_" .. name:gsub("%W+", "_") .. ".pcm"
+    local path = M.musicDir() .. "/builtin2_" .. name:gsub("%W+", "_") .. ".pcm"
     if File(path).exists() and File(path).length() >= total * 2 then done(path) return end
 
-    local function loopHz(f) return math.floor(f * secs + 0.5) / secs end
-    local tau, sin, exp, min = 2 * math.pi, math.sin, math.exp, math.min
-    local chords = {
-        { loopHz(261.63), loopHz(329.63), loopHz(392.00) },
-        { loopHz(220.00), loopHz(261.63), loopHz(329.63) },
-        { loopHz(174.61), loopHz(220.00), loopHz(261.63) },
-        { loopHz(196.00), loopHz(246.94), loopHz(293.66) }
-    }
-    local bells = { 523.25, 659.25, 783.99, 880.00, 783.99, 659.25, 587.33, 659.25 }
-
-    local function sample(i)
-        local t = i / rate
-        if name == M.MUSIC_LIST[2] then
-            local c = chords[math.floor(t / 3) % 4 + 1]
-            local p = t % 3
-            local env = min(1, p / 0.8, (3 - p) / 0.8)
-            return env * 2600 * (sin(tau * c[1] * t) + sin(tau * c[2] * t) + sin(tau * c[3] * t))
-        elseif name == M.MUSIC_LIST[3] then
-            local n = math.floor(t / 0.75)
-            local p = t - n * 0.75
-            local f = bells[n % 8 + 1]
-            local env = min(1, p / 0.01, (0.75 - p) / 0.05) * exp(-4 * p)
-            return env * 7000 * (sin(tau * f * p) + 0.3 * sin(tau * 2 * f * p))
-        else
-            local swell = 0.6 + 0.4 * sin(tau * (3 / secs) * t)
-            return swell * 3000 * (sin(tau * loopHz(55) * t) + 0.7 * sin(tau * loopHz(82.41) * t) + 0.5 * sin(tau * loopHz(116.54) * t))
-        end
+    local tau, sin, min, exp, floor = 2 * math.pi, math.sin, math.min, math.exp, math.floor
+    local events = {}
+    local function hz(note) return 440 * 2 ^ ((note - 69) / 12) end
+    -- A note: start and length in seconds, fade times, optional ring-down and overtones
+    local function add(start, len, note, amp, att, rel, decay, bright)
+        events[#events + 1] = { s = floor(start * rate), n = floor(len * rate), f = hz(note), a = amp,
+            att = att or 0.01, rel = rel or 0.05, decay = decay or 0, bright = bright or 0 }
+    end
+    -- A held tone across the whole loop (whole number of cycles), with an optional slow swell
+    local function hold(note, amp, swells)
+        events[#events + 1] = { s = 0, n = total, f = floor(hz(note) * secs + 0.5) / secs, a = amp,
+            hold = true, swells = swells or 0, bright = 0 }
+    end
+    local function chord(start, len, notes, amp, att, rel, decay, bright)
+        for _, n in ipairs(notes) do add(start, len, n, amp, att, rel, decay, bright) end
+    end
+    local seed = 12345
+    local function tick(start, amp, len)
+        events[#events + 1] = { s = floor(start * rate), n = floor((len or 0.04) * rate), a = amp, noise = true }
     end
 
-    local out = assert(io.open(path, "wb"))
-    local i = 0
+    local T = M.TRACK
+    if name == T.pad then
+        for i, c in ipairs({ {60,64,67}, {57,60,64}, {53,57,60}, {55,59,62} }) do
+            chord((i - 1) * 3, 3.8, c, 1, 0.8, 0.8)
+        end
+    elseif name == T.bells then
+        for i, n in ipairs({72,76,79,81,79,76,74,76, 72,76,79,84,81,79,76,74}) do
+            add((i - 1) * 0.75, 1.6, n, 1, 0.01, 0.3, 3, 0.3)
+        end
+    elseif name == T.tension then
+        hold(33, 1, 3) hold(40, 0.7, 2) hold(46, 0.4, 5)
+    elseif name == T.headlines then
+        local roots = { 45, 45, 41, 43, 45, 45 }
+        for bar = 0, 5 do
+            local r = roots[bar + 1]
+            for k = 0, 7 do
+                add(bar * 2 + k * 0.25, 0.22, r + ({24,31,36,31,24,31,36,31})[k + 1], 0.7, 0.005, 0.05, 9, 0.5)
+            end
+            for k = 0, 3 do
+                add(bar * 2 + k * 0.5, 0.45, r, 1, 0.01, 0.08, 4, 0.4)
+                tick(bar * 2 + k * 0.5 + 0.25, 0.25)
+            end
+            chord(bar * 2, 0.7, { r + 24, r + 27, r + 31 }, 0.4, 0.02, 0.3, 2, 0.4)
+        end
+    elseif name == T.desk then
+        for bar = 0, 5 do
+            local r = ({ 50, 48, 46, 48, 50, 53 })[bar + 1]
+            chord(bar * 2, 2.4, { r, r + 7, r + 12 }, 0.45, 0.4, 0.4)
+            for k = 0, 7 do add(bar * 2 + k * 0.25, 0.2, r + (k % 2 == 0 and 19 or 24), 0.5, 0.005, 0.05, 12, 0.2) end
+        end
+    elseif name == T.harp then
+        for i, c in ipairs({ {60,64,67,72}, {57,60,64,69}, {53,57,60,65}, {55,59,62,67} }) do
+            for k = 0, 11 do
+                add((i - 1) * 3 + k * 0.25, 1.4, c[({1,2,3,4,3,2,1,2,3,4,3,2})[k + 1]], 1, 0.005, 0.2, 3.5, 0.25)
+            end
+        end
+    elseif name == T.strings then
+        for i, c in ipairs({ {45,57,60,64}, {41,57,60,65}, {48,55,60,64}, {43,55,59,62} }) do
+            chord((i - 1) * 3, 4, c, 1, 1.0, 1.0, 0, 0.35)
+        end
+    elseif name == T.bounce then
+        local prog = { {48,64,67,72}, {53,65,69,72}, {55,62,67,71}, {48,64,67,72}, {53,65,69,72}, {55,62,67,71} }
+        local tune = { 76,79,81,79, 77,81,84,81, 74,79,83,79, 76,79,84,79, 81,77,81,84, 83,79,74,71 }
+        for bar = 0, 5 do
+            local c = prog[bar + 1]
+            for k = 0, 1 do
+                add(bar * 2 + k, 0.45, c[1] - k * 5, 1, 0.01, 0.08, 4, 0.3)
+                chord(bar * 2 + k + 0.5, 0.3, { c[2], c[3], c[4] }, 0.3, 0.01, 0.08, 5)
+            end
+            for k = 0, 3 do add(bar * 2 + k * 0.5, 0.4, tune[bar * 4 + k + 1], 0.55, 0.01, 0.1, 5, 0.2) end
+        end
+    elseif name == T.clock then
+        hold(36, 0.8, 2) hold(43, 0.4, 3)
+        for k = 0, 23 do tick(k * 0.5, (k % 2 == 0) and 0.9 or 0.55, 0.03) end
+        for k = 0, 3 do add(k * 3 + 1.5, 1.4, ({63,62,63,66})[k + 1], 0.35, 0.3, 0.6) end
+    else -- Wide Horizon (documentary)
+        for i, c in ipairs({ {50,57,62,66}, {47,54,59,62}, {43,50,55,59}, {45,52,57,61} }) do
+            chord((i - 1) * 3, 4.2, c, 0.8, 1.2, 1.2)
+        end
+        for i, n in ipairs({74,78,76,73,71,74,73,69}) do add((i - 1) * 1.5, 2.2, n, 0.45, 0.2, 0.8, 1) end
+    end
+
+    local mixBuf = {}
+    local e, k, ready, outPos, peak, out = 1, 0, 0, 0, 0, nil
     M.runSteps(function()
+        -- 1. clear, 2. add the notes, 3. write the file: a little at a time
+        if ready < total then
+            for i = ready, min(total, ready + 24000) - 1 do mixBuf[i] = 0 end
+            ready = ready + 24000
+            return false
+        end
+        if e <= #events then
+            local budget = 16000
+            while budget > 0 and e <= #events do
+                local ev = events[e]
+                local last = min(ev.n, k + budget) - 1
+                for j = k, last do
+                    local t = j / rate
+                    local v
+                    if ev.noise then
+                        seed = (seed * 1103515245 + 12345) % 2147483648
+                        v = (seed / 1073741824 - 1) * exp(-90 * t)
+                    else
+                        local env
+                        if ev.hold then
+                            env = 1
+                            if ev.swells > 0 then env = 0.65 + 0.35 * sin(tau * ev.swells * j / total) end
+                        else
+                            env = min(1, t / ev.att, (ev.n - j) / rate / ev.rel)
+                            if ev.decay > 0 then env = env * exp(-ev.decay * t) end
+                        end
+                        local w = tau * ev.f * t
+                        v = sin(w)
+                        if ev.bright > 0 then v = v + ev.bright * sin(2 * w) end
+                        v = v * env
+                    end
+                    local at = (ev.s + j) % total
+                    mixBuf[at] = mixBuf[at] + v * ev.a
+                end
+                budget = budget - (last - k + 1)
+                k = last + 1
+                if k >= ev.n then e, k = e + 1, 0 end
+            end
+            return false
+        end
+        if not out then
+            for i = 0, total - 1 do
+                local a = mixBuf[i]
+                if a < 0 then a = -a end
+                if a > peak then peak = a end
+            end
+            out = assert(io.open(path, "wb"))
+        end
         local buf = {}
-        for k = 1, 6000 do
-            if i >= total then break end
-            buf[k] = string.pack("<i2", math.floor(sample(i)))
-            i = i + 1
+        for i = 1, 8000 do
+            if outPos >= total then break end
+            buf[i] = string.pack("<i2", floor(mixBuf[outPos] * 9000 / peak))
+            outPos = outPos + 1
         end
         out:write(table.concat(buf))
-        return i >= total
+        return outPos >= total
     end, function(ok, err)
-        out:close()
-        if ok then done(path) else done(nil, err) end
+        if out then out:close() end
+        if ok then done(path) else File(path).delete() done(nil, err) end
     end)
 end
 
@@ -1281,16 +1395,46 @@ function M.prepareOwnMusic(inPath, done)
     end)
 end
 
+-- Cut quiet intros and fade-outs, then blend the end into the start so the repeat has no gap or click.
+-- Returns where the usable part starts and ends, and how long the blend is (in samples).
+function M.findLoop(music)
+    local count = #music // 2
+    local win = M.MUSIC_RATE // 10
+    local levels, total = {}, 0
+    for w = 0, count // win - 1 do
+        local sum = 0
+        for i = w * win, (w + 1) * win - 1, 8 do
+            local v = string.unpack("<i2", music, i * 2 + 1)
+            sum = sum + v * v
+        end
+        levels[#levels + 1] = math.sqrt(sum / (win // 8))
+        total = total + sum
+    end
+    if #levels == 0 then return 0, count, 0 end
+    local threshold = 0.35 * math.sqrt(total / (#levels * (win // 8)))
+    local first, last = 1, #levels
+    while first < last and levels[first] < threshold do first = first + 1 end
+    while last > first and levels[last] < threshold do last = last - 1 end
+    local from, to = (first - 1) * win, last * win
+    if to - from < M.MUSIC_RATE * 4 then from, to = 0, count end
+    local blend = math.min(M.MUSIC_RATE * 3, (to - from) // 4)
+    return from, to, blend
+end
+
 -- Lay the looped music under the finished voice WAV, with a short fade in and out
-function M.mixMusicUnder(voicePath, musicPath, volume, done)
+function M.mixMusicUnder(voicePath, musicPath, volume, ownFile, done)
     local mf = assert(io.open(musicPath, "rb"))
     local music = mf:read("*a")
     mf:close()
     local count = #music // 2
     if count < 1 then done(nil, "Music is empty") return end
 
+    -- built-in tracks already repeat exactly; only your own songs need trimming and blending
+    local from, to, blend = 0, count, 0
+    if ownFile then from, to, blend = M.findLoop(music) end
+    local loopLen = to - from - blend
     local sum, n = 0, 0
-    for i = 0, count - 1, 7 do
+    for i = from, to - 1, 7 do
         local v = string.unpack("<i2", music, i * 2 + 1)
         sum = sum + v * v
         n = n + 1
@@ -1306,7 +1450,7 @@ function M.mixMusicUnder(voicePath, musicPath, volume, done)
     local out = assert(io.open(outPath, "wb"))
     out:write(header)
     local total = dataLen // 2
-    local pos, mpos = 0, 0
+    local pos, mpos, wrapped = 0, 0, false
     local fadeIn, fadeOut = M.MUSIC_RATE // 2, M.MUSIC_RATE * 3 // 2
 
     M.runSteps(function()
@@ -1316,7 +1460,13 @@ function M.mixMusicUnder(voicePath, musicPath, volume, done)
         local buf = {}
         for k = 1, #chunk // 2 do
             local v = string.unpack("<i2", chunk, k * 2 - 1)
-            local m = string.unpack("<i2", music, mpos * 2 + 1)
+            local m = string.unpack("<i2", music, (from + mpos) * 2 + 1)
+            -- from the second round on, the start is blended with the end of the previous round
+            if wrapped and mpos < blend then
+                local a = (mpos / blend) * (math.pi / 2)
+                local tail = string.unpack("<i2", music, (from + loopLen + mpos) * 2 + 1)
+                m = m * math.sin(a) + tail * math.cos(a)
+            end
             local env = 1
             if pos < fadeIn then env = pos / fadeIn
             elseif total - pos < fadeOut then env = (total - pos) / fadeOut end
@@ -1325,7 +1475,7 @@ function M.mixMusicUnder(voicePath, musicPath, volume, done)
             buf[k] = string.pack("<i2", x)
             pos = pos + 1
             mpos = mpos + 1
-            if mpos >= count then mpos = 0 end
+            if mpos >= loopLen then mpos, wrapped = 0, true end
         end
         out:write(table.concat(buf))
         M.updateProgress(95, "Adding background music " .. tostring(math.floor(pos * 100 / total)) .. "%", false)
@@ -1351,7 +1501,7 @@ function M.applyMusic(done)
 
     local function mix(musicPath, err)
         if not musicPath then fail(err) return end
-        local ok, e = pcall(M.mixMusicUnder, voicePath, musicPath, m.volume, function(outPath, mixErr)
+        local ok, e = pcall(M.mixMusicUnder, voicePath, musicPath, m.volume, m.name == M.MUSIC_OWN, function(outPath, mixErr)
             if not outPath then fail(mixErr) return end
             pcall(function() File(voicePath).delete() end)
             S.generatedAudioPath = outPath
@@ -1368,6 +1518,117 @@ function M.applyMusic(done)
         ok, e = pcall(M.makeBuiltInTrack, m.name, mix)
     end
     if not ok then fail(e) end
+end
+
+-- A WAV copy of a built-in track, two rounds long, so the repeat can be heard in the sample
+function M.makePreviewWav(pcmPath)
+    local f = assert(io.open(pcmPath, "rb"))
+    local data = f:read("*a")
+    f:close()
+    local path = M.musicDir() .. "/preview.wav"
+    local out = assert(io.open(path, "wb"))
+    local size = #data * 2
+    out:write(string.pack("<c4I4c4c4I4I2I2I4I4I2I2c4I4", "RIFF", size + 36, "WAVE", "fmt ", 16, 1, 1,
+        M.MUSIC_RATE, M.MUSIC_RATE * 2, 2, 16, "data", size))
+    out:write(data)
+    out:write(data)
+    out:close()
+    return path
+end
+
+-- Play Sample, volume and Save Music for one track. onClose(savedOrNot, wantsAnotherFile)
+function M.showMusicDialog(name, path, volume, onClose)
+    local views = {}
+    local player, closed = nil, false
+    local own = name == M.MUSIC_OWN
+    local layout = {
+        LinearLayout,
+        orientation = "vertical",
+        padding = "18dp",
+        layout_width = "fill",
+        layout_height = "wrap",
+        { TextView, id = "trackText", text = "", textSize = 14, textColor = "#222222", paddingBottom = "8dp" },
+        { Button, id = "playSampleBtn", text = "PLAY SAMPLE", layout_width = "fill", layout_height = "wrap" },
+        { Button, id = "stopSampleBtn", text = "STOP", layout_width = "fill", layout_height = "wrap" },
+        { TextView, text = "Volume:", textSize = 13, textColor = "#333333", paddingTop = "8dp" },
+        { Spinner, id = "dlgVolumeSpin", layout_width = "fill", layout_height = "wrap", layout_marginBottom = "8dp" },
+        { Button, id = "anotherBtn", text = "CHOOSE ANOTHER FILE", layout_width = "fill", layout_height = "wrap", visibility = View.GONE },
+        { Button, id = "dlgSaveBtn", text = "SAVE MUSIC", layout_width = "fill", layout_height = "wrap" },
+        { Button, id = "dlgCancelBtn", text = "CANCEL", layout_width = "fill", layout_height = "wrap" }
+    }
+    local dlg = LuaDialog(context)
+    dlg.setTitle("Background music")
+    dlg.setView(loadlayout(layout, views))
+    dlg.setCancelable(false)
+    views.trackText.setText(own and (tostring(path):match("([^/]+)$") or name) or name)
+    if own then views.anotherBtn.setVisibility(View.VISIBLE) end
+
+    local adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, M.VOLUME_LIST)
+    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+    views.dlgVolumeSpin.setAdapter(adapter)
+    for i, v in ipairs(M.VOLUME_LIST) do
+        if v == volume then views.dlgVolumeSpin.setSelection(i - 1) break end
+    end
+
+    local function applyLevel()
+        if player then pcall(function() player.setVolume(M.PREVIEW_LEVEL[volume], M.PREVIEW_LEVEL[volume]) end) end
+    end
+    views.dlgVolumeSpin.onItemSelectedListener = {
+        onItemSelected = function(p, v, pos)
+            if M.VOLUME_LIST[pos + 1] then volume = M.VOLUME_LIST[pos + 1] applyLevel() end
+        end
+    }
+
+    local function stop()
+        if player then
+            pcall(function() player.stop() end)
+            pcall(function() player.release() end)
+            player = nil
+        end
+    end
+    local function play(file)
+        stop()
+        local ok = pcall(function()
+            player = MediaPlayer()
+            player.setDataSource(file)
+            player.prepare()
+            applyLevel()
+            player.start()
+        end)
+        if not ok then M.speakOnly("This file cannot be played.") end
+    end
+
+    local preparing = false
+    views.playSampleBtn.onClick = M.safe("playSample", function()
+        if own then play(path) return end
+        if preparing then return end
+        preparing = true
+        M.speakOnly("Preparing sample.")
+        M.makeBuiltInTrack(name, function(pcm)
+            preparing = false
+            if closed then return end
+            if not pcm then M.speakOnly("Sample could not be made.") return end
+            local ok, wav = pcall(M.makePreviewWav, pcm)
+            if ok then play(wav) end
+        end)
+    end)
+    views.stopSampleBtn.onClick = M.safe("stopSample", stop)
+
+    local function close(saved, another)
+        closed = true
+        stop()
+        dlg.dismiss()
+        onClose(saved, another)
+    end
+    views.dlgSaveBtn.onClick = M.safe("saveMusic", function()
+        if S.isGenerating then M.speakOnly("Please wait for the current task to finish.") return end
+        M.saveMusic(name, path, volume)
+        M.speakOnly("Music saved: " .. M.describeMusic(name, path, volume))
+        close(true)
+    end)
+    views.anotherBtn.onClick = M.safe("anotherFile", function() close(false, true) end)
+    views.dlgCancelBtn.onClick = M.safe("cancelMusic", function() close(false) end)
+    dlg.show()
 end
 
 -- Folder browser: tap a folder to open it, tap a music file to hear it, then Use This File
@@ -3019,12 +3280,9 @@ function M.showMain()
 
                 -- BACKGROUND MUSIC
                 { TextView, text = "Background Music:", textSize = 13, textColor = "#333333", paddingBottom = "4dp" },
-                { TextView, id = "musicStatus", text = "", textSize = 13, textColor = "#1B5E20", paddingBottom = "4dp" },
-                { Spinner, id = "musicSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "6dp" },
-                { Button, id = "browseMusicBtn", text = "BROWSE MUSIC", layout_width = "fill", layout_height = "wrap", visibility = View.GONE },
-                { TextView, text = "Music Volume:", textSize = 13, textColor = "#333333", paddingBottom = "4dp" },
-                { Spinner, id = "volumeSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "6dp" },
-                { Button, id = "saveMusicBtn", text = "SAVE MUSIC", layout_width = "fill", layout_height = "wrap", layout_marginBottom = "10dp" },
+                { TextView, id = "musicStatus", text = "", textSize = 13, textColor = "#1B5E20", backgroundColor = "#E8F5E9",
+                  padding = "8dp", layout_width = "fill", layout_height = "wrap", layout_marginBottom = "6dp", visibility = View.GONE },
+                { Spinner, id = "musicSpin", layout_width = "fill", layout_height = "wrap", backgroundColor = "#F5F5F5", layout_marginBottom = "10dp" },
 
                 -- SHARED OPTIONS (20 Languages + Duration + Custom Minutes)
                 {
@@ -3508,63 +3766,63 @@ function M.showMain()
     applyModeVisibility()
     applyCustomMinVisibility()
 
-    -- Background music: the choice takes effect only when SAVE MUSIC is tapped
+    -- Background music: picking a track opens its dialog; only SAVE MUSIC changes it
     M.loadMusic()
-    local pending = { name = M.music.name, path = M.music.path, volume = M.music.volume }
+    local musicBusy = false
 
     local function refreshMusic()
-        local line = "Music in use: " .. M.describeMusic(M.music.name, M.music.path, M.music.volume)
-        if pending.name ~= M.music.name or pending.volume ~= M.music.volume
-            or (pending.name == M.MUSIC_OWN and pending.path ~= M.music.path) then
-            line = line .. ". Not saved yet: " .. M.describeMusic(pending.name, pending.path, pending.volume)
+        if M.music.name == "Off" then
+            views.musicStatus.setText("")
+            views.musicStatus.setVisibility(View.GONE)
+        else
+            local label = M.music.name
+            if label == M.MUSIC_OWN then label = tostring(M.music.path):match("([^/]+)$") or label end
+            views.musicStatus.setText("Music: " .. label .. " (tap to change)")
+            views.musicStatus.setVisibility(View.VISIBLE)
         end
-        views.musicStatus.setText(line)
-        views.browseMusicBtn.setVisibility(pending.name == M.MUSIC_OWN and View.VISIBLE or View.GONE)
     end
 
-    local function selectMusic(name)
+    local function selectSaved()
         for i, v in ipairs(M.MUSIC_LIST) do
-            if v == name then views.musicSpin.setSelection(i - 1) break end
+            if v == M.music.name then views.musicSpin.setSelection(i - 1) break end
         end
     end
 
-    local browserOpen = false
+    local function finish()
+        musicBusy = false
+        selectSaved()
+        refreshMusic()
+        M.refreshActionButtons()
+    end
+
+    local openMusic
     local function browse()
-        if browserOpen then return end
-        browserOpen = true
+        musicBusy = true
         M.showMusicBrowser(function(path)
-            browserOpen = false
-            if path then
-                pending.name, pending.path = M.MUSIC_OWN, path
-                M.speakOnly("Music chosen. Tap Save Music to keep it.")
-            elseif pending.path == "" then
-                pending.name = M.music.name
-                selectMusic(pending.name)
-            end
-            refreshMusic()
+            if path then openMusic(M.MUSIC_OWN, path) else finish() end
+        end)
+    end
+    openMusic = function(name, path)
+        musicBusy = true
+        M.showMusicDialog(name, path, M.music.volume, function(saved, another)
+            if another then browse() else finish() end
         end)
     end
 
-    bindSpinner(views.musicSpin, M.MUSIC_LIST, nil, pending.name, function(v)
-        local changed = v ~= pending.name
-        pending.name = v
-        if changed and v == M.MUSIC_OWN and pending.path == "" then M.safe("browseMusic", browse)() end
-        refreshMusic()
-    end)
-    bindSpinner(views.volumeSpin, M.VOLUME_LIST, nil, pending.volume, function(v)
-        pending.volume = v
-        refreshMusic()
-    end)
-    views.browseMusicBtn.onClick = M.safe("browseMusic", browse)
-    views.saveMusicBtn.onClick = M.safe("saveMusic", function()
-        if S.isGenerating then M.speakOnly("Please wait for the current task to finish.") return end
-        if pending.name == M.MUSIC_OWN and pending.path == "" then
-            M.speakOnly("Choose a music file first.")
-            return
+    bindSpinner(views.musicSpin, M.MUSIC_LIST, nil, M.music.name, function(v)
+        if musicBusy or v == M.music.name then return end
+        if v == "Off" then
+            M.saveMusic("Off", M.music.path, M.music.volume)
+            M.speakOnly("Music off.")
+            refreshMusic()
+        elseif v == M.MUSIC_OWN then
+            M.safe("browseMusic", browse)()
+        else
+            M.safe("musicDialog", openMusic)(v, M.music.path)
         end
-        M.saveMusic(pending.name, pending.path, pending.volume)
-        refreshMusic()
-        M.speakOnly("Music saved: " .. M.describeMusic(pending.name, pending.path, pending.volume))
+    end)
+    views.musicStatus.onClick = M.safe("editMusic", function()
+        if not musicBusy and M.music.name ~= "Off" then openMusic(M.music.name, M.music.path) end
     end)
     refreshMusic()
 

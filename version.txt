@@ -1,2 +1,2 @@
-1.5
-New: background music (built-in or your own), with volume and Save Music.
+1.6
+New: more music including news, music box with sample and volume, smoother repeat.
